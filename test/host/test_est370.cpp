@@ -29,9 +29,10 @@ static void testNamesKey() {
   CHECK(c.names.right() == c.zoomIn.right());
   CHECK(c.names.x == c.zoomOut.x);
   // EST-373/374: 25 px wide (the widest icon, 17, plus 4 px each side), 31 px tall: EST-374's chip
-  // puts a 26 px tap target above the top tab, which costs the column 1 px of its band.
+  // puts a 26 px tap target above the top tab, which costs the column 1 px of its band. 2026-11-15
+  // (S508): the 22 px status bar gives the canvas 4 px back, so the five tabs are 32.
   CHECK(c.names.w == kMapTabW && c.names.w == 25);
-  CHECK(c.names.h == 31);
+  CHECK(c.names.h == 32);
   CHECK(c.names.y == c.traces.y - c.traces.h - kMapTabGap);   // the top tab of the column
   CHECK(c.names.y >= c.chipTap.bottom());                     // below the chip's target, never on it
   CHECK(!c.names.overlaps(c.traces));
@@ -40,11 +41,12 @@ static void testNamesKey() {
   CHECK(!c.names.overlaps(c.zoomOut));
   CHECK(!c.names.overlaps(c.zoomLabel));
 
-  // The 320x240 geometry quoted in PROGRESS.md: right edge 320, x 295, y 56..87.
+  // The 320x240 geometry quoted in PROGRESS.md: right edge 320, x 295, y 51..83 (S508: was 56..87
+  // with the 26 px bar).
   CHECK(c.names.x == 295);
   CHECK(c.names.right() == 320);
-  CHECK(c.names.y == 56);
-  CHECK(c.names.bottom() == 87);
+  CHECK(c.names.y == 51);
+  CHECK(c.names.bottom() == 83);
 
   // The one hit test: the centre of the tab is the Names tab, every pixel of it is.
   const int cx = c.names.x + c.names.w / 2;
@@ -82,14 +84,14 @@ static void testNamesKey() {
 static void testCentre() {
   const MapChrome c = mapChromeFor(l2(), false);
   const MapPoint p = mapCentreOf(c);
-  // The tile canvas is 320x214 and, since EST-374, it starts on the status bar's bottom row, so the
-  // view's geographic centre is at (160, 133) on the screen. The chrome derives the same point from
-  // its view rectangle, which now IS the canvas.
+  // The tile canvas is 320x218 (since S508's 22 px bar; 214 before) and, since EST-374, it starts on
+  // the status bar's bottom row, so the view's geographic centre is at (160, 131) on the screen. The
+  // chrome derives the same point from its view rectangle, which now IS the canvas.
   CHECK(kMapCanvasW == 320);
-  CHECK(kMapCanvasH == 214);
+  CHECK(kMapCanvasH == 218);
   CHECK(kMapCanvasTop == kStatusH);
   CHECK(kMapCentreX == 160);
-  CHECK(kMapCentreY == 133);
+  CHECK(kMapCentreY == 131);
   CHECK(p.x == kMapCentreX);
   CHECK(p.y == kMapCentreY);
   CHECK(p.x == c.view.x + c.view.w / 2);

@@ -101,6 +101,33 @@ struct Layout {
                 (int16_t)(content.h - kNodesHeadH)};
   }
 
+  // The list body as far as it is VISIBLE while a bottom sheet covers it: the body's top down to the
+  // sheet's top edge (2026-11-15, seen on the glass: the Nodes search's keyboard was up with no match,
+  // and "No matching nodes" was centred in the whole body, so its bottom half sat under the keys).
+  constexpr Rect listBodyAbove(int16_t sheetY) const {
+    Rect b = listBody();
+    if (sheetY < b.bottom()) b.h = (int16_t)(sheetY - b.y);
+    if (b.h < 0) b.h = 0;
+    return b;
+  }
+
+  // The Nodes search's controls, both inside that same header row so the list body never moves when
+  // the search opens (2026-11-15, S508). `searchSlot` is the magnifier at the right end and, while
+  // searching, the X in the very same pixels: one slot per state, never two overlapping rectangles.
+  // `searchField` is the plate the row turns into while searching, stopping short of the slot.
+  constexpr Rect searchSlot() const {
+    const Rect h = listHeader();
+    return Rect{(int16_t)(h.right() - kRowPadX - kNodeSearchSlotW),
+                (int16_t)(h.y + (h.h - kNodeSearchSlotH) / 2), kNodeSearchSlotW, kNodeSearchSlotH};
+  }
+
+  constexpr Rect searchField() const {
+    const Rect h = listHeader();
+    const int16_t x = (int16_t)(h.x + kRowPadX);
+    return Rect{x, (int16_t)(h.y + (h.h - kNodeSearchFieldH) / 2),
+                (int16_t)(searchSlot().x - kNodeSearchGap - x), kNodeSearchFieldH};
+  }
+
   // Full row rectangle in screen coordinates; negative y when scrolled above the list body.
   constexpr Rect row(int index, int scroll) const {
     const Rect body = listBody();

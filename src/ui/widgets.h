@@ -81,6 +81,10 @@ void drawEmptyState(lgfx::LovyanGFX* d, const Rect& area, const char* title, con
 // surface colour, so no read from the frame is needed.
 void drawIcon(lgfx::LovyanGFX* d, const IconMask& icon, int x, int y, uint16_t fg, uint16_t bg);
 
+// 2026-11-15 (S508): a 9 px X centred in any rectangle, from two 1 px lines (theme.h kClearIcon). The
+// chat's draft discard and the Nodes search's clear share it: no glyph is needed in any face.
+void drawClearCross(lgfx::LovyanGFX* d, const Rect& r, uint16_t ink);
+
 // Exposed for tests / later screens; they use the same colours as the widgets.
 uint16_t typeColour(NodeType t);
 int textWidth(lgfx::LovyanGFX* d, FontRole role, const char* text);

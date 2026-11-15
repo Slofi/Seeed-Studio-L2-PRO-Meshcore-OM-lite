@@ -325,18 +325,19 @@ static void testMapPicker() {
   const om::ui::RptrMapPickLayout clean = om::ui::rptrMapPickLayoutFor(L, false);
   CHECK(clean.apply.empty());
   // EST-374: the picker's map IS the full-height canvas and its mark sits on the same centre the
-  // Map tab's cross marks (160, 133). EST-393: that mark is now the Map's own 7x7 cross box and the
-  // coordinate banner ends on the screen floor, not on the old tab bar's top edge.
+  // Map tab's cross marks. EST-393: that mark is now the Map's own 7x7 cross box and the coordinate
+  // banner ends on the screen floor, not on the old tab bar's top edge. 2026-11-15 (S508): the 22 px
+  // status bar moves that centre up 2 px (131) and grows the canvas to 218.
   CHECK(clean.cross.x + clean.cross.w / 2 == om::ui::kMapCentreX);
   CHECK(clean.cross.y + clean.cross.h / 2 == om::ui::kMapCentreY);
   CHECK(clean.cross.x + clean.cross.w / 2 == 160);
-  CHECK(clean.cross.y + clean.cross.h / 2 == 133);
+  CHECK(clean.cross.y + clean.cross.h / 2 == 131);
   CHECK(clean.cross.w == 7 && clean.cross.h == 7);
   CHECK(clean.back.right() <= L.width);
   CHECK(clean.zoomIn.right() <= L.width);
   CHECK(clean.useGps.right() <= L.width);
   CHECK(clean.panel.bottom() == L.height);
-  CHECK(clean.map.h == 214);
+  CHECK(clean.map.h == 218);
   CHECK(clean.map.y == L.status.bottom());
   CHECK(om::ui::rptrMapPickHitAt(clean, clean.back.x + 2, clean.back.y + 2) ==
         om::ui::RptrMapPickHit::Back);

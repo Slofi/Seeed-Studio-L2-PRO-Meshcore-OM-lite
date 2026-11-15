@@ -29,6 +29,7 @@ Status: work in progress. It is my everyday carry (EDC) device.
 - Channels and direct messages
 - Unread counts per chat, channel/DM dropdown
 - On-screen keyboard with a numbers page and an emoji page
+- A typed draft can be discarded with the X on the keyboard's line (or in the composer row)
 - Long press `s`, `c`, `z` for `š`, `č`, `ž`
 - Colour emoji (Noto)
 - Message menu: reply, mention, copy, DM the sender, node info, path
@@ -38,6 +39,7 @@ Status: work in progress. It is my everyday carry (EDC) device.
 
 ### Nodes
 - List of heard nodes with the time they were last heard
+- Search by name: the magnifier in the count row opens a field and the list filters as you type
 - Long press a node: DM, info, ping, trace, show on map, favourite, remove
 - Pop-up and sound for new nodes
 

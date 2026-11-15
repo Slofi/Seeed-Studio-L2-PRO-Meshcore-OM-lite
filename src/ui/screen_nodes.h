@@ -32,6 +32,15 @@ struct NodesView {
   // the timestamps are real (main computes both from the contact table).
   int heardLastHour = 0;
   bool heardLastHourKnown = false;
+  // 2026-11-15 (S508): the Nodes search. `count` above is what the filter LEFT, `total` is the whole
+  // contact table, so the search sheet can say "3 of 31" and the list draws exactly the rows the tap
+  // test walks. The query is the shell's buffer, never copied here.
+  int total = 0;
+  bool search = false;      // the header row is a field (the magnifier was tapped)
+  bool searchKb = false;    // the shared keyboard sheet is up
+  bool searchNums = false;  // the sheet's 123 page
+  bool searchShift = false;
+  const char* query = "";
   // EST-342: the long-press sheet. A menu (rows built by nodeMenuRows) or a trace result; nullptr
   // and no trace means the sheet is closed. The shell fills these from the contact table.
   const NodeMenuRow* menu = nullptr;

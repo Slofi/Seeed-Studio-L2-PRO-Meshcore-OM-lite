@@ -40,9 +40,10 @@ struct Host {
   void (*showTab)(int) = nullptr;
 };
 
-// `items` is the PSRAM row buffer and `scratch` the one contact-table copy: both are allocated by
-// main.cpp's allocUiBuffers() (EST-357's one PSRAM point) and handed over here once.
-void begin(const Host& host, ui::NodeItem* items, MeshContact* scratch);
+// `items` is the PSRAM row buffer, `scratch` the one contact-table copy and `shown` the filtered buffer
+// the list is drawn from (2026-11-15, S508): all three are allocated by main.cpp's allocUiBuffers()
+// (EST-357's one PSRAM point) and handed over here once.
+void begin(const Host& host, ui::NodeItem* items, ui::NodeItem* shown, MeshContact* scratch);
 
 // The whole tab: the normal frame, one tap, and the pressed look's own rectangle.
 void draw();
@@ -81,6 +82,18 @@ void releaseSnap(bool dragging);
 // rule a finger's release uses. `dir` is +1 for the row below, -1 for the row above. Nothing when a
 // sheet is up.
 void scrollByRow(int dir);
+
+// --- the Nodes search (2026-11-15, S508) --------------------------------------------------------
+// Filip: "a magnifing glass that opens up a enter field to search. In the same row as '31 nodes
+// heared'". The magnifier is the header row's right end; the field is the row itself; the sheet is the
+// app's one keyboard (ui/chat_layout.h's NodeSearch field). The filter applies as each letter arrives,
+// so nothing is ever "submitted".
+bool searchOpen();          // the header row is a field
+bool searchKbOpen();        // the keyboard sheet is up (the shell routes CardKB keys here while true)
+void searchChar(char c);    // one character from the sheet or the CardKB
+void searchBackspace();     // one whole code point, as the sheet's Del does
+void searchConfirm();       // the sheet's Done: close the sheet, keep the filter
+void searchClose();         // Esc / the sheet's Back: one layer up, never an undo
 
 }  // namespace nodes_tab
 }  // namespace om

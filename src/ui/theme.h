@@ -114,12 +114,16 @@ constexpr uint16_t kDangerLine= rgb565(0x7a2630);
 constexpr uint16_t kDangerInk = rgb565(0xffd7da);
 
 // --------------------------------------------------------------------------------------------- sizes
-// The L2 Pro is 320x240, touch. The mock is the spec; the ticket fixes the two bars at 26 and 25.
-// (The mock's L2 CSS still says 18 px for .status; the ticket and the brief say 26, so 26 it is.)
+// The L2 Pro is 320x240, touch. The mock is the spec; the ticket fixed the two bars at 26 and 25.
+// (The mock's L2 CSS still says 18 px for .status; the ticket and the brief said 26.)
+// 2026-11-15 (S508, Filip: "a thiner upper bar (info bar)"): the top bar is 22. Nothing inside it
+// needed to move: every cell is measured from the bar's own rectangle and centred in it, so the
+// 11 px mono clock and the 13 px icons sit in whatever height the bar has. What the 4 px buy is
+// content: the Nodes list, the chat's message band and the map canvas all start 4 px higher.
 constexpr int16_t kScreenW    = 320;
 constexpr int16_t kScreenH    = 240;
 
-constexpr int16_t kStatusH    = 26;
+constexpr int16_t kStatusH    = 22;
 constexpr int16_t kTabH       = 25;
 constexpr int16_t kTabTopLine = 2;
 constexpr int16_t kRowH       = 30;
@@ -179,6 +183,21 @@ constexpr int16_t kTypeDot    = 6;
 // dim. It is part of the content, so the rows start below it and the tap bands use the same split.
 constexpr int16_t kNodesHeadH = 18;
 
+// The Nodes search (2026-11-15, S508, Filip: "a magnifing glass that opens up a enter field to
+// search. In the same row as '31 nodes heared'".) The magnifier sits at the right end of that same
+// header row; its slot is the row's full height and 22 px wide, so the whole slot answers rather than
+// the 13 px glyph. While searching, the row IS the field: a 14 px plate inside the 18 px row, with the
+// same slot at its right end as the X (an empty query's X leaves the search).
+constexpr int16_t kNodeSearchGlyph   = 13;   // the lens, drawn from primitives
+constexpr int16_t kNodeSearchSlotW   = 22;   // the tap target: the glyph plus 4 px each side
+constexpr int16_t kNodeSearchSlotH   = kNodesHeadH;
+// 2026-11-15 (Filip, on the glass: "any text that is typed and the results number are cutting the
+// lower search field border"): the plate is 16 px, not 14. The row is 18, so 16 keeps a 1 px margin
+// above and below while the 10 px mono line gets 2 px of air from the border on each side.
+constexpr int16_t kNodeSearchFieldH  = 16;   // the plate inside the row
+constexpr int16_t kNodeSearchGap     = 5;    // plate -> the X's slot
+constexpr int16_t kNodeSearchMaxBytes = 31;  // a contact name is 31 bytes (meshcore's name cap)
+
 // A one-line toast near the bottom of the content (the fault mark's explanation). Above the tab bar
 // with a margin, so it never covers the bar.
 constexpr int16_t kToastH     = 22;
@@ -237,10 +256,14 @@ constexpr int16_t kGearSize   = 13;  // the vector gear mask (tools/mkicons.py),
 // Header row (replaces the chip strip, Filip 2026-11-10): the open chat's name and a down chevron on
 // the left, the gold dot counting unread in the OTHER chats on the right, 1 px bottom line.
 constexpr int16_t kHeadH        = 23;
-// EST-382: the Chat page's header carries the shortened chat selector AND the ADVERT key. The key's
-// tap target must be at least 30 x 26 (the ticket) and the drawn rectangle IS the tap target, so the
-// Chat header is 26 px. Nodes and the Info page keep kHeadH; only the chat geometry uses this one.
-constexpr int16_t kChatHeadH    = 26;
+// EST-382: the Chat page's header carries the shortened chat selector AND the ADVERT key. The ticket
+// asked for a 30 x 26 tap target and the drawn rectangle IS the tap target, so the header was 26 px.
+// 2026-11-15 (S508, Filip: "make the Advert button slimer in hight, so it fits better; leave the advert
+// options same as they are now"): the key and the header are 20 px. That is under the old 30 x 26 on
+// purpose: the key is 62 px wide and sits alone in the header's band, and what he asked for is a
+// smaller key, not a smaller dropdown. The 6 px it gives back go to the message band.
+constexpr int16_t kAdvertH       = 20;
+constexpr int16_t kChatHeadH    = kAdvertH;
 constexpr int16_t kHeadPadX     = 8;
 constexpr int16_t kHeadChevronW = 7;   // the down chevron drawn after the name (two 4 px lines)
 constexpr int16_t kHeadChevronGap = 5;
@@ -248,8 +271,9 @@ constexpr int16_t kElsewhereDot = 5;   // the gold dot: something is waiting in 
 constexpr int16_t kElsewhereGap = 4;
 constexpr int16_t kElsewhereW   = 20;  // room kept for its count ("99+"), so the name never jumps
 
-// EST-382: the ADVERT key in the Chat header and its small Flood / Local dropdown. The key is 62 x 26
-// (above the 30 x 26 minimum), the option rows are 36 px (about 1.3x the selector's 30 px rows).
+// EST-382: the ADVERT key in the Chat header and its small Flood / Local dropdown. The key is 62 wide
+// and as tall as the header (kAdvertH), the option rows are 36 px (about 1.3x the selector's 30 px
+// rows) and unchanged by the 2026-11-15 slimming.
 constexpr int16_t kAdvertW       = 62;
 constexpr int16_t kAdvertGap     = 6;   // selector -> key
 constexpr int16_t kAdvertOptW    = 76;  // wide enough for "Flood" + padding
@@ -338,6 +362,18 @@ constexpr int16_t kOskReplyH   = 18;
 // minimum 30 x 26, and the line's height is the button's height, so the button never overhangs it.
 constexpr int16_t kSendBtnW    = 30;
 constexpr int16_t kSendBtnH    = 26;
+// 2026-11-15 (S508, Filip: "when writing a MSG, there need to be a way to clear the input line, if I
+// want to discard what I have already typed"): the draft's X, in TWO places, because there are two
+// ways to type on this device. On the keyboard sheet's draft line it sits just left of Send (the line
+// is already the send button's 26 px, so a 26 px square fits it exactly and the text plate gives up
+// 28 px). On the closed compose row it is drawn INSIDE the field's right end only while there is a
+// draft: the row keeps its full-width look, and with the CardKB (the sheet closed) there is still a
+// one-tap discard. Both are dim and inert when there is nothing to clear, the send button's own rule.
+constexpr int16_t kDraftClearW   = 26;   // on the sheet's draft line (Send's height)
+constexpr int16_t kDraftClearH   = kSendBtnH;
+constexpr int16_t kFieldClearW   = 14;   // inside the closed compose field's right end
+constexpr int16_t kFieldClearH   = 14;
+constexpr int16_t kClearIcon     = 9;    // the X itself, drawn from two 1 px lines
 constexpr int16_t kKeyRadius   = 3;
 constexpr uint8_t kKeyUnit     = 10;   // a normal key; wide keys are 22 units (the mock's flex 2.2)
 constexpr uint8_t kKeyUnitWide = 22;

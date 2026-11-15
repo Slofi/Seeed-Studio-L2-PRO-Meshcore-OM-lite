@@ -349,6 +349,10 @@ static bool g_tabLumaKnown[4] = {false, false, false, false};
 // here because allocUiBuffers() below is EST-357's one allocation point; they are handed to the
 // module once, in setup().
 static om::ui::NodeItem* g_nodes = nullptr;   // PSRAM, allocUiBuffers()
+// 2026-11-15 (S508): the Nodes search's filtered rows, a second copy of the same size (the list draws
+// from this one; g_nodes stays the whole contact table that the sheet, the Info page and the USB
+// answers index into).
+static om::ui::NodeItem* g_nodesShown = nullptr;   // PSRAM, allocUiBuffers()
 // refreshNodes()'s copy of the contact table (64 x 92 B): also PSRAM, never the loop stack.
 static om::MeshContact* g_contactScratch = nullptr;
 
@@ -367,16 +371,18 @@ static void allocUiBuffers() {
   const size_t setB = sizeof(om::ui::SettingRow) * (size_t)kSetRowsCap;
   const size_t contactsB = sizeof(om::MeshContact) * (size_t)om::nodes_tab::kNodeCap;
   g_nodes = om::psramArray<om::ui::NodeItem>(om::nodes_tab::kNodeCap);
+  g_nodesShown = om::psramArray<om::ui::NodeItem>(om::nodes_tab::kNodeCap);
   g_chats = om::psramArray<om::ui::ChatEntry>(om::ui::kMaxChats);
   g_chatMsgs = om::psramArray<om::ui::ChatMsgView>(kChatMsgsCap);
   g_viewMsgs = om::psramArray<om::history::Msg>(om::ui::kChatViewCap);
   g_dmScratch = om::psramArray<om::MeshDm>(om::ui::kMaxChatMsgs);
   g_setRows = om::psramArray<om::ui::SettingRow>(kSetRowsCap);
   g_contactScratch = om::psramArray<om::MeshContact>(om::nodes_tab::kNodeCap);
-  const uint32_t total = (uint32_t)(nodesB + chatsB + chatMsgsB + viewMsgsB + dmB + setB + contactsB);
-  const bool ok = g_nodes && g_chats && g_chatMsgs && g_viewMsgs && g_dmScratch && g_setRows &&
-                  g_contactScratch;
-  Serial.printf("[mem] ui buffers %u B in %s: nodes %u, chats %u, chat msgs %u, chat view %u, "
+  const uint32_t total =
+      (uint32_t)(nodesB * 2 + chatsB + chatMsgsB + viewMsgsB + dmB + setB + contactsB);
+  const bool ok = g_nodes && g_nodesShown && g_chats && g_chatMsgs && g_viewMsgs && g_dmScratch &&
+                  g_setRows && g_contactScratch;
+  Serial.printf("[mem] ui buffers %u B in %s: nodes %u x2, chats %u, chat msgs %u, chat view %u, "
                 "dm scratch %u, set rows %u, contacts %u\n",
                 (unsigned)total, ok ? "PSRAM" : "INTERNAL (PSRAM refused)",
                 (unsigned)nodesB, (unsigned)chatsB, (unsigned)chatMsgsB, (unsigned)viewMsgsB,
@@ -1494,6 +1500,13 @@ static void handleChatTap(int x, int y) {
     // does nothing, exactly like the dim look says.
     case om::ui::ChatHit::SendDraft:
       chatSendDraft();
+      break;
+    // 2026-11-15 (S508): discard the draft, from the sheet's X or the one in the closed compose row.
+    // It is NOT an undo (Esc is layer-up, never undo, Filip's rule): the reply bar and the open chat
+    // stay exactly as they are, only the text goes. The keyboard stays open, ready for the next try.
+    case om::ui::ChatHit::ClearDraft:
+      g_kbText[0] = 0;
+      Serial.printf("[chat] draft discarded\n");   // the act, never the text (rule 9)
       break;
     case om::ui::ChatHit::Outside:
       // Belt and braces: the shell already closed the sheet on the PRESS that landed above it and
@@ -3513,7 +3526,7 @@ void setup() {
     nodesHost.screenVisible = appNodesVisible;
     nodesHost.openDm = appOpenDm;
     nodesHost.showTab = appShowTab;
-    om::nodes_tab::begin(nodesHost, g_nodes, g_contactScratch);
+    om::nodes_tab::begin(nodesHost, g_nodes, g_nodesShown, g_contactScratch);
   }
   om::printMemLine("boot (before Wi-Fi, before BLE)");
 
@@ -4297,6 +4310,19 @@ static void cardKbKey(uint8_t code) {
     }
     drawChat();
     return;
+  }
+  // 2026-11-15 (S508): the Nodes search's field, through the same functions the on-screen keys call.
+  // The modal flag is the sheet, not the search mode: with the keyboard down the arrows and the tab
+  // keys stay ordinary navigation, exactly as they are everywhere else.
+  if (g_tab == 0 && !g_settings && om::nodes_tab::searchKbOpen()) {
+    switch (k.action) {
+      case om::cardkb::Action::Char:      om::nodes_tab::searchChar(k.ch); break;
+      case om::cardkb::Action::Backspace: om::nodes_tab::searchBackspace(); break;
+      case om::cardkb::Action::Enter:     om::nodes_tab::searchConfirm(); break;
+      case om::cardkb::Action::Esc:       om::nodes_tab::searchClose(); break;
+      default:                            break;
+    }
+    return;   // the tab drew its own frame through drawHome()
   }
   if (g_settings && g_setEditor != om::ui::SettingsEditor::None) {
     switch (k.action) {

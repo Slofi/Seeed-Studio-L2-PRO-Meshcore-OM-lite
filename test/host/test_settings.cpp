@@ -76,27 +76,27 @@ static void testTabs() {
   int x = 0;
   for (int i = 0; i < kSettingsTabCount; ++i) {
     check(L.tabs[i].x == x, "tabs tile from the left edge");
-    check(L.tabs[i].y == 26 && L.tabs[i].h == 25, "tab row is under the 26 px status bar");
+    check(L.tabs[i].y == 22 && L.tabs[i].h == 25, "tab row is under the 22 px status bar");
     check(L.tabs[i].w == 64, "each tab is 64 px at 320");
     x += L.tabs[i].w;
   }
   check(x == 320, "five tabs tile the whole width");
-  check(L.tabrow.y == 26 && L.tabrow.h == 25, "tab row rect");
-  check(L.title.y == 51 && L.title.h == 26, "title row follows the tab row");
-  check(L.body.y == 77 && L.body.h == 163, "root body height");
-  check(L.status.h == 26, "status bar untouched");
+  check(L.tabrow.y == 22 && L.tabrow.h == 25, "tab row rect");
+  check(L.title.y == 47 && L.title.h == 26, "title row follows the tab row");
+  check(L.body.y == 73 && L.body.h == 167, "root body height");
+  check(L.status.h == 22, "status bar untouched (22 since S508)");
 
   check(settingsTabAtIn(L, 32, 38) == 0, "tap first tab");
   check(settingsTabAtIn(L, 96, 38) == 1, "tap second tab");
   check(settingsTabAtIn(L, 160, 38) == 2, "tap third tab");
   check(settingsTabAtIn(L, 224, 38) == 3, "tap fourth tab");
   check(settingsTabAtIn(L, 300, 38) == 4, "tap fifth tab");
-  check(settingsTabAtIn(L, 300, 25) == -1, "status bar is not a tab");
-  check(settingsTabAtIn(L, 300, 51) == -1, "title row is not a tab");
+  check(settingsTabAtIn(L, 300, 21) == -1, "status bar is not a tab");
+  check(settingsTabAtIn(L, 300, 47) == -1, "title row is not a tab");
 
   const SettingsLayout S = settingsLayoutFor(320, 240, true);
   check(S.tabrow.empty(), "a sub-page has no tab row");
-  check(S.title.y == 26 && S.body.y == 52 && S.body.h == 188, "sub-page gives the body 25 px more");
+  check(S.title.y == 22 && S.body.y == 48 && S.body.h == 192, "sub-page gives the body 25 px more");
   check(settingsTabAtIn(S, 160, 38) == -1, "no tabs on a sub-page");
   check(S.backButton.x == 6 && S.backButton.y > S.title.y &&
             S.backButton.bottom() <= S.title.bottom(),
@@ -128,7 +128,7 @@ static void testRows() {
   check(settingsRowTop(rows, 6, 6) == total, "end of content");
 
   const SettingsLayout L = settingsLayoutFor(320, 240, false);
-  check(settingsMaxScroll(L, rows, 6) == total - 163, "root max scroll");
+  check(settingsMaxScroll(L, rows, 6) == total - 167, "root max scroll");
   const SettingsLayout S = settingsLayoutFor(320, 240, true);
   check(settingsMaxScroll(S, rows, 6) == 0, "a sub-page with 176 px of rows does not scroll");
 
@@ -155,7 +155,9 @@ static void testRows() {
   check(settingsRowAtIn(L, rows, 6, 10, L.body.y - 1, scroll) == -1, "above the body is dead");
   check(settingsRowAtIn(L, rows, 6, 10, L.title.y + 1, scroll) == -1, "title row is dead");
   check(settingsRowAtIn(L, rows, 6, 10, L.body.bottom(), scroll) == -1, "below the body is dead");
-  check(settingsRowAtIn(L, rows, 6, 10, L.body.bottom() - 1, 12) >= 0,
+  // At the deepest scroll the list's floor pixel still belongs to a row (167 px of body since the
+  // 22 px bar: 176 - 167 = 9 px of scroll).
+  check(settingsRowAtIn(L, rows, 6, 10, L.body.bottom() - 1, settingsMaxScroll(L, rows, 6)) >= 0,
         "the last visible pixel still answers");
 
   // The shared drag rule: content follows the finger, 10 px of give past either end, snapped back.

@@ -37,17 +37,17 @@ static int g_fail = 0;
 // --- A. the full-screen canvas and its one centre ---------------------------------------------------
 static void testFullCanvas() {
   const Layout& L = l2();
-  // 320 x (240 - 26) = 320 x 214, from the status bar's bottom row to the screen floor. The height
-  // is the SAME 214 rows the old canvas had; what changed is that it now starts at 26 instead of 0
-  // (26 rows used to be pushed under the status bar and the bottom row of the map band was never
-  // pushed at all), so the PSRAM allocation does not grow.
+  // 320 x (240 - 22) = 320 x 218, from the status bar's bottom row to the screen floor. EST-374 made
+  // the canvas the same 214 rows it always had, only moved down to row 26; 2026-11-15 (S508) then cut
+  // the bar to 22, which hands those 4 rows to the canvas (218). Nothing bakes the height in: it is
+  // computed from kStatusH, so the canvas and the centre follow the bar.
   CHECK(kMapCanvasW == 320);
   CHECK(kMapCanvasTop == kStatusH);
   CHECK(kMapCanvasH == kScreenH - kStatusH);
-  CHECK(kMapCanvasH == 214);
+  CHECK(kMapCanvasH == 218);
   CHECK(kMapCanvasTop + kMapCanvasH == kScreenH);
   CHECK(kMapCentreX == 160);
-  CHECK(kMapCentreY == 133);   // 26 + 214/2
+  CHECK(kMapCentreY == 131);   // 22 + 218/2
   CHECK(kMapCentreY == kMapCanvasTop + kMapCanvasH / 2);
 
   const MapChrome shown = mapChromeFor(L, false, false);
@@ -56,7 +56,7 @@ static void testFullCanvas() {
     const MapChrome& c = i == 0 ? shown : hidden;
     CHECK(c.view.x == 0 && c.view.w == 320);
     CHECK(c.view.y == L.status.bottom());
-    CHECK(c.view.h == 214);
+    CHECK(c.view.h == 218);
     CHECK(c.view.bottom() == L.height);          // the canvas reaches the screen floor
     CHECK(c.creditBottom > 0);
   }
@@ -68,7 +68,7 @@ static void testFullCanvas() {
   const Rect cs = mapCentreCrossRect(shown);
   const Rect ch = mapCentreCrossRect(hidden);
   CHECK(cs.x == ch.x && cs.y == ch.y && cs.w == ch.w && cs.h == ch.h);
-  CHECK(cs.x + cs.w / 2 == 160 && cs.y + cs.h / 2 == 133);
+  CHECK(cs.x + cs.w / 2 == 160 && cs.y + cs.h / 2 == 131);
 
   // The Position picker's mark is the Map's own 7x7 cross box at the same point (map.cpp subtracts
   // the same origin when it turns the centre back into lat/lon, so the picker's value is the view

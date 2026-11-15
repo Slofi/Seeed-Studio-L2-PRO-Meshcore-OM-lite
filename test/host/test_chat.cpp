@@ -221,9 +221,14 @@ static void testHeadAndSelector() {
 
   // --- the header replaces the chip strip in the same row --------------------
   CHECK(c.head.x == L.content.x && c.head.y == L.content.y && c.head.w == L.content.w);
-  // EST-382: the Chat header is 26 px because the ADVERT key (drawn = tapped) must be 30 x 26; the
-  // Nodes/Info header keeps kHeadH.
+  // EST-382 made the header 26 px for a 30 x 26 ADVERT key. 2026-11-15 (S508, Filip: "make the Advert
+  // button slimer in hight") it is 20: the key is 62 wide, sits alone in its band, and the dropdown
+  // under it keeps its 36 px rows. Nodes/Info keep kHeadH.
   CHECK(c.head.h == kChatHeadH);
+  CHECK(kAdvertH == 20 && kChatHeadH == kAdvertH);
+  CHECK(c.advert.h == kAdvertH && c.advert.w == kAdvertW);
+  CHECK(c.advert.right() == L.content.right() - kHeadPadX);
+  CHECK(c.advertMenu.y == c.head.bottom());
   CHECK(c.msgs.y == c.head.bottom());
   CHECK(c.msgs.bottom() == c.compose.y);
   CHECK(!c.msgs.overlaps(c.head));
@@ -332,9 +337,14 @@ static void testComposeAndSheet() {
   CHECK(o.sendBtn.w == kSendBtnW && o.sendBtn.h == kSendBtnH);
   CHECK(o.sendBtn.y == o.draft.y);
   CHECK(o.sendBtn.right() == L.width - kOskPad);
-  CHECK(o.draft.right() + kOskKeyGap == o.sendBtn.x);
-  CHECK(o.draft.w == L.width - 2 * kOskPad - kSendBtnW - kOskKeyGap);
+  // 2026-11-15 (S508): the draft's X sits between the text plate and Send, so the plate stops one
+  // key gap short of the X (not of the button) and the X stops one gap short of the button.
+  CHECK(o.clearBtn.w == kDraftClearW && o.clearBtn.h == kDraftClearH);
+  CHECK(o.clearBtn.y == o.draft.y && o.clearBtn.right() + kOskKeyGap == o.sendBtn.x);
+  CHECK(o.draft.right() + kOskKeyGap == o.clearBtn.x);
+  CHECK(o.draft.w == L.width - 2 * kOskPad - kSendBtnW - kDraftClearW - 2 * kOskKeyGap);
   CHECK(o.draft.w > 2 * kFieldPadX + 100);   // still a wide text line
+  CHECK(!o.draft.overlaps(o.clearBtn) && !o.clearBtn.overlaps(o.sendBtn));
   CHECK(!o.draft.overlaps(o.sendBtn));
   CHECK(o.keys[0][0].y == o.draft.bottom() + kOskDraftGap);
   CHECK(o.keys[3][0].bottom() + kOskPad == o.sheet.bottom());
@@ -383,6 +393,41 @@ static void testComposeAndSheet() {
   CHECK(rep.replyBar.y == rep.sheet.y + kOskPad);
   CHECK(rep.replyBar.bottom() + kOskDraftGap == rep.draft.y);
   CHECK(!rep.replyBar.overlaps(rep.draft));
+
+  // 2026-11-15 (S508): the draft's X in the CLOSED compose row (inside the field's right end), and the
+  // one rule the drawing, the tap and the shell share (draftClearable).
+  const ChatLayout c = chatLayoutFor(L, false, false, false, false);
+  CHECK(!c.fieldClear.empty());
+  CHECK(c.fieldClear.right() == c.field.right() - kFieldPadX);
+  CHECK(c.fieldClear.y >= c.field.y && c.fieldClear.bottom() <= c.field.bottom());
+  CHECK(c.field.contains(c.fieldClear.x, c.fieldClear.y));
+  CHECK(c.clearBtn.empty());            // the sheet's X does not exist while the sheet is closed
+  CHECK(draftClearable("a") && draftClearable(" "));
+  CHECK(!draftClearable("") && !draftClearable(nullptr));
+  CHECK(!sendEnabled(" ") && sendEnabled("a"));   // the two rules differ on purpose: a space is typed
+
+  // The Nodes search's sheet: the app's one keyboard, KEYS ONLY (2026-11-15, Filip: "why two search
+  // field for input?"): the query lives in the header row above it, so there is no plate, no X and no
+  // Send on the sheet, and the Done key is where the editors keep Send.
+  const ChatLayout ns = chatLayoutFor(L, true, false, false, false, KeyboardField::NodeSearch);
+  CHECK(ns.sheet.h == kOskPad * 2 + 4 * kOskKeyH + 3 * kOskKeyGap);
+  CHECK(ns.sheet.h == 102);
+  CHECK(ns.draft.empty() && ns.sendBtn.empty() && ns.clearBtn.empty());
+  CHECK(ns.keys[0][0].y == ns.sheet.y + kOskPad);                       // the keys start at the top
+  CHECK(ns.keys[3][0].bottom() + kOskPad == ns.sheet.bottom());
+  CHECK(keyboardMaxBytes(KeyboardField::NodeSearch) == kNodeSearchMaxBytes);
+  CHECK(kNodeSearchMaxBytes == 31);   // a contact name is 31 bytes
+  CHECK(keyboardAllowsChar(KeyboardField::NodeSearch, ' '));
+  CHECK(keyboardAllowsChar(KeyboardField::NodeSearch, '-'));
+  CHECK(!keyboardAllowsChar(KeyboardField::NodeSearch, (char)0x1F));
+  CHECK(!keyboardAccents(KeyboardField::NodeSearch));
+  CHECK(!keyboardEmoji(KeyboardField::NodeSearch));
+  KeyDef nsdefs[10];
+  CHECK(keyRow(false, 3, nsdefs, KeyboardField::NodeSearch) == 5);   // 123, comma, space, dot, Done
+  CHECK(nsdefs[0].kind == KeyKind::Mode);           // 123
+  CHECK(nsdefs[1].kind == KeyKind::Char && nsdefs[1].label[0] == ',');
+  CHECK(nsdefs[2].kind == KeyKind::Space);         // no emoji key on this field
+  CHECK(nsdefs[4].kind == KeyKind::Send);
 
   // key definitions: the device's own characters, in the mock's row structure
   KeyDef defs[10];

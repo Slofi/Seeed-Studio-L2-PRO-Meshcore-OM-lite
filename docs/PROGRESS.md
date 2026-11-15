@@ -10093,3 +10093,72 @@ it says `one swapped try (14/13)` and then `found (sda=14 scl=13)`, cause (b) wa
 10 s and the next step is the keyboard's own power-up behaviour (measure SDA/SCL and the 5 V rail),
 not another timing change. Then the toggle path (ON opens the window, OFF during it cancels silently)
 and the not-found toast after an unplugged boot.
+
+## S508 (2026-11-15, DeepSeek, Cyberdeck): Nodes search, draft discard, slimmer Advert, thinner top bar
+
+Filip, at the device: "a search function on the Nodes tab", "a way to clear the input line" on the Chat
+tab, "make the Advert button slimer in hight ... leave the advert options same as they are", and "a
+thiner upper bar (info bar)". Then two corrections from the glass: "why two search field for input?"
+and "any text that is typed and the results number are cutting the lower search field border".
+
+### What changed
+
+- **Top bar 26 -> 22 px (`kStatusH`).** Nothing inside it moved: every cell is measured from the bar's
+  own rectangle and centred in it. The 4 px go to content everywhere: the Nodes list body 175 px (was
+  171), the chat message band +4, the map canvas 218 (was 214) with its centre at (160, 131) and its
+  five right-column tabs 32 px (was 31), the map key pan step 54 (was 53).
+- **Nodes search (new `src/ui/nodes_search.h`).** A magnifier at the right end of the "N nodes heard"
+  row opens an entry field IN that row (`Layout::searchSlot()` / `searchField()`), the shared keyboard
+  sheet slides up with the NodeSearch field, and the list filters as each letter arrives. One rule:
+  case-insensitive substring on the contact name, empty query = every node. The header field shows the
+  query and "3 of 33"; its X clears the query and, on an empty query, leaves the search. The sheet is
+  KEYS ONLY (Filip: "why two search field for input?") with Done where the editors keep Send. Taps read
+  the SHOWN rows (`g_nodeRow[]` maps a row back to its contact), so the sheet, the Info page and the USB
+  answers stay contact-indexed. CardKB keys type into the same field (`nodes_tab::searchChar` and
+  friends), routed in `cardKbKey` while the sheet is up.
+- **Chat draft discard.** An X on the keyboard sheet's draft line, left of Send, and — for the CardKB
+  case where the sheet stays closed — an X drawn inside the closed compose field's right end only while
+  a draft exists. Both dim and inert when the draft is empty (`draftClearable()`, deliberately not
+  `sendEnabled()`: a draft of spaces is still something typed). It is NOT an undo: the reply bar and the
+  open chat stay; only the text goes.
+- **ADVERT key 62 x 26 -> 62 x 20** (`kAdvertH`), and the chat header follows it to 20 px, so the
+  message band gains 6 px. The Flood / Local dropdown is untouched (36 px rows).
+- **The empty state is centred in what is VISIBLE** (`Layout::listBodyAbove`): with the search keyboard
+  up, "No matching nodes" was drawn half under the keys on the first glass run. Its sub line is one
+  short sentence, because `drawEmptyState` centres without a width guard.
+- **The search plate is 16 px, not 14** (Filip: text and the count were on the lower border).
+
+### Build, tests, device
+
+- `pio run -e om_lite_l2` (PlatformIO installed on the Cyberdeck this session, venv at
+  `~/.venvs/platformio`, `PLATFORMIO_CORE_DIR=/home/slofi/.cache/pio-om-lite/core`): **exit 0, RAM
+  161,248 B of 327,680 (49.2 %), flash 3,007,001 B of 6,553,600 (45.9 %), `firmware.bin` 3,007,360 B**
+  (md5 1f9b819dc7ad4e0ffa62036078de2742). The same tree before these changes, built in a copy:
+  RAM 160,952 B, flash 3,003,549 B, bin 3,003,920 B. Delta: **+296 B RAM, +3,452 B flash**.
+- `sh test/host/run.sh`: REAL exit 0, 0 FAIL lines, 37 suites. Updated, not weakened: the 26 -> 22 px
+  numbers in `test_layout`, `test_status_bar`, `test_settings`, `test_est351/366/370/373/374/393/417`,
+  the chat sheet's draft line (the X takes 26 px + a gap out of the plate) in `test_chat` and
+  `test_est406`, the ADVERT key's height in `test_est382`. New: the matcher and the count text, both
+  search rectangles, `listBodyAbove`, and the keys-only NodeSearch sheet.
+- One real fix the tests caught: `mapZoomGlyphRect()` used a plain divide, so with the 32 px tabs the
+  drawn + / - box sat 1 px above its zone's centre. It now rounds half up (exact for both the old odd
+  and the new even height).
+- **Flashed over USB OTA** (`tools/ota_send.py`, `[ota] ok ... rebooting`) and checked on the glass with
+  `tools/shot.py` and `tools/cmd.py tap`: the thinner bar (Nodes, Chat, Map, Settings), the magnifier ->
+  field -> "2 of 32" for "era" -> X -> Done -> X out, "0 of 33" with the empty state fully above the
+  keyboard, the slimmer ADVERT key with its unchanged Flood / Local menu, and both draft X's (sheet and
+  closed row) on the **Don't Panic** channel. Every screenshot in this run is from that channel or from
+  the Nodes/Map screens; nothing was transmitted (no Send, no advert).
+- Rollback image of the tree before this session's changes:
+  `~/backups/om-lite-2026-11-15-S508/firmware-baseline-before-S508.bin`.
+
+### Findings, not fixed (not in this ask)
+
+1. **The pressed-key bubble above the sheet is not repainted** by S499's sheet-only redraw: a key in the
+   sheet's top row draws its pressed bubble straddling the sheet's top edge, and `chatSheetDraw()` only
+   repaints from that edge down, so the bubble's upper half stays in the message band until something
+   repaints it. Fix shape: only take the SheetOnly path when the pressed key's bubble is inside the
+   sheet (row > 0), else a full `drawChat()`.
+2. **The Settings/RPTR editor sheet's title line is dead**: `ui/screen_rptr.cpp` draws `editTitle` at
+   `sheet.y + 8` and then fills the draft plate over it. It costs nothing (the field's own placeholder
+   says what it is), so it was left alone.

@@ -166,7 +166,7 @@ static void testMapStep() {
   CHECK(om::ui::kMapKeyPanX == om::ui::kMapCanvasW / 4);
   CHECK(om::ui::kMapKeyPanY == om::ui::kMapCanvasH / 4);
   CHECK(om::ui::kMapKeyPanX == 80);
-  CHECK(om::ui::kMapKeyPanY == 53);
+  CHECK(om::ui::kMapKeyPanY == 54);   // 218 / 4 since the 22 px bar (S508); 53 with the 26 px one
   CHECK(om::ui::kMapKeyPanX > 0 && om::ui::kMapKeyPanY > 0);
 }
 

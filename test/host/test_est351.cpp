@@ -33,7 +33,7 @@ static void testMapChrome() {
   const MapChrome c = mapChromeFor(L, false);
   // EST-374: the view IS the full canvas, from the status bar's bottom row to the screen floor, in
   // both states. That is what makes the centre still and the hide a chrome-only repaint.
-  CHECK(c.view.x == 0 && c.view.y == kStatusH && c.view.w == 320 && c.view.h == 214);
+  CHECK(c.view.x == 0 && c.view.y == kStatusH && c.view.w == 320 && c.view.h == 218);   // 240 - 22 (S508)
   CHECK(c.view.bottom() == L.height);
   CHECK(c.view.y == L.status.bottom());
   // EST-374: the hide/show chip at the top right, flush with the tabs' edge, with the plain zN label
@@ -63,11 +63,12 @@ static void testMapChrome() {
   CHECK(!c.traces.overlaps(c.lock));
   CHECK(!c.names.overlaps(c.traces));
   CHECK(c.names.y >= c.chipTap.bottom());
-  // EST-373/374: the tabs are 25 wide (the widest icon plus 4 px each side). EST-374: 31 tall, not
-  // 32: the chip's 26 px target above the top tab is what takes the 1 px.
+  // EST-373/374: the tabs are 25 wide (the widest icon plus 4 px each side). EST-374 made them 31 tall
+  // (the chip's 26 px target above the top tab took the odd pixel). 2026-11-15 (S508): the 22 px status
+  // bar gives the canvas 4 px more, so the five equal tabs are 32.
   CHECK(c.names.w == kMapTabW && c.names.w == 25);
   CHECK(c.names.w == kMapTabIconW + 2 * kMapTabIconPad);
-  CHECK(c.names.h == 31);
+  CHECK(c.names.h == 32);
   CHECK(c.names.h > 24 && c.names.w > 24);   // still bigger than the old 24x24 key
   CHECK(c.callout.empty());                   // nothing selected: no panel
 

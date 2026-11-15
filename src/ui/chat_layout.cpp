@@ -13,9 +13,13 @@ namespace {
 // The sheet is exactly as tall as its contents: padding, the draft line, and four 22 px key rows.
 // EST-406: the CHAT's draft line is the send button's own 26 px (the button has to be at least
 // 30 x 26 and its drawn rect is its tap target); the editors keep the 18 px line.
+// 2026-11-15 (S508, Filip: "why two search field for input?"): the NodeSearch field has NO line of its
+// own. Its field is the Nodes header row, above the sheet, so the sheet is keys only and the query is
+// typed and read in exactly one place.
 int sheetHeight(bool replying, KeyboardField field) {
   const int draftH = (field == KeyboardField::Chat) ? kSendBtnH : kOskDraftH;
-  return kOskPad * 2 + draftH + kOskDraftGap + 4 * kOskKeyH + 3 * kOskKeyGap +
+  const int line = (field == KeyboardField::NodeSearch) ? 0 : draftH + kOskDraftGap;
+  return kOskPad * 2 + line + 4 * kOskKeyH + 3 * kOskKeyGap +
          (replying ? kOskReplyH + kOskDraftGap : 0);
 }
 
@@ -74,6 +78,11 @@ bool keyboardAllowsChar(KeyboardField field, char c) {
       // A passphrase (Wi-Fi or a repeater's admin password) is any printable ASCII, space included;
       // no control character can be typed on this sheet anyway.
       return u >= 0x20 && u < 0x7F;
+    case KeyboardField::NodeSearch:
+      // 2026-11-15 (S508): a node name is printable ASCII (MeshCore caps it at 31 bytes) and the query
+      // is matched against those bytes, so the sheet offers every printable character: a name may
+      // carry a dot, a dash, a digit, a space, or the letters the search is for.
+      return u >= 0x20 && u < 0x7F;
     case KeyboardField::RptrPosition:
       // EST-358: the position editor takes only what a coordinate pair is made of.
       return (u >= '0' && u <= '9') || u == '.' || u == '-' || u == ',' || u == ' ';
@@ -95,6 +104,7 @@ int keyboardMaxBytes(KeyboardField field) {
     case KeyboardField::RptrPassword: return kKeyboardRptrPassMaxBytes;
     case KeyboardField::RptrPosition: return kKeyboardRptrPosMaxBytes;
     case KeyboardField::RptrRegion: return om::rptr::kRegionNameMax;
+    case KeyboardField::NodeSearch: return kNodeSearchMaxBytes;
     default: return 0;   // chat: the draft budget is composeAllowance()
   }
 }
@@ -109,10 +119,12 @@ bool keyboardAcceptsBytes(KeyboardField field, int usedBytes, int addBytes) {
 bool keyboardAccents(KeyboardField field) {
   // A password is taken literally: the accented s/c/z long press would enter bytes the network's
   // passphrase did not ask for. A region name goes to MeshCore's name rule and the repeater's own
-  // ASCII names, so it is typed plainly too.
+  // ASCII names, so it is typed plainly too. The Nodes search is plain ASCII by the same rule as the
+  // names it is matched against: a š typed here would never match a name carrying š bytes anyway,
+  // because the accent's two bytes are not in this sheet's alphabet.
   return field != KeyboardField::Base64Key && field != KeyboardField::WifiPassword &&
          field != KeyboardField::RptrPassword && field != KeyboardField::RptrPosition &&
-         field != KeyboardField::RptrRegion;
+         field != KeyboardField::RptrRegion && field != KeyboardField::NodeSearch;
 }
 bool keyboardEmoji(KeyboardField field) { return field == KeyboardField::Chat; }
 
@@ -302,6 +314,11 @@ ChatLayout chatLayoutFor(const Layout& L, bool osk, bool replying, bool nums, bo
     const int16_t rowY = (int16_t)(g.compose.y + 1 + (kComposeH - 1 - kFieldH) / 2);
     g.field = Rect{(int16_t)(g.compose.x + kComposePadX), rowY,
                    (int16_t)(g.compose.w - 2 * kComposePadX), kFieldH};
+    // 2026-11-15 (S508): the X inside the field's right end. The row keeps its full width; the X is
+    // drawn and answered only while a draft exists, so an empty composer looks exactly as it did.
+    g.fieldClear = Rect{(int16_t)(g.field.right() - kFieldPadX - kFieldClearW),
+                        (int16_t)(g.field.y + (g.field.h - kFieldClearH) / 2), kFieldClearW,
+                        kFieldClearH};
   }
 
   // The selector drops down over the message area: the header's bottom edge to the compose line (or
@@ -325,14 +342,23 @@ ChatLayout chatLayoutFor(const Layout& L, bool osk, bool replying, bool nums, bo
     // the button never overhangs the line, and the text plate stops kOskKeyGap short of it: the
     // visible text area shrinks by the button, which is why a long draft's tail never runs under it.
     // The Settings / RPTR editors have no send button and keep the whole width and the 18 px line.
+    // 2026-11-15 (S508): the CHAT line now also ends with the draft's X, just left of Send, and the
+    // Nodes search's line ends with the X alone (its Done is a key below, not a button here, because
+    // the search needs no send: the filter is applied as it is typed).
+    // 2026-11-15 (S508): the CHAT's line ends with the draft's X and then Send. The NodeSearch field
+    // has no line at all (its field is the Nodes header row above the sheet), so nothing is drawn and
+    // no height is spent here; the editors keep their plain 18 px line.
     const int16_t draftH = (field == KeyboardField::Chat) ? kSendBtnH : kOskDraftH;
     if (field == KeyboardField::Chat) {
       g.sendBtn = Rect{(int16_t)(L.width - kOskPad - kSendBtnW), (int16_t)y, kSendBtnW, draftH};
-      g.draft = Rect{kOskPad, (int16_t)y, (int16_t)(g.sendBtn.x - kOskKeyGap - kOskPad), draftH};
-    } else {
+      g.clearBtn = Rect{(int16_t)(g.sendBtn.x - kOskKeyGap - kDraftClearW), (int16_t)y,
+                        kDraftClearW, draftH};
+      g.draft = Rect{kOskPad, (int16_t)y, (int16_t)(g.clearBtn.x - kOskKeyGap - kOskPad), draftH};
+      y += draftH + kOskDraftGap;
+    } else if (field != KeyboardField::NodeSearch) {
       g.draft = Rect{kOskPad, (int16_t)y, innerW, draftH};
+      y += draftH + kOskDraftGap;
     }
-    y += draftH + kOskDraftGap;
     for (int r = 0; r < 4; ++r) {
       KeyDef defs[10];
       const int n = keyRow(nums, r, defs, field);

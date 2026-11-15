@@ -328,14 +328,37 @@ void drawSendButton(lgfx::LovyanGFX* d, const Rect& r, bool enabled) {
   d->fillTriangle(cx + 6, cy, cx - 1, cy - 5, cx - 1, cy + 5, ink);
 }
 
+// The draft's X on the keyboard sheet's line, in the same family as the send button but never gold:
+// gold means "this sends", and discarding is the opposite act. Dim and inert while there is nothing to
+// clear (draftClearable), which is the send button's own two-state rule. The X itself is the shared
+// widget (ui/widgets.cpp drawClearCross), the same pixels the Nodes search's clear draws.
+void drawClearButton(lgfx::LovyanGFX* d, const Rect& r, bool enabled) {
+  if (r.empty()) return;
+  const uint16_t edge = enabled ? kDim : kKeyLine;
+  const uint16_t ink = enabled ? kInk : kDimmer;
+  d->fillRoundRect(r.x, r.y, r.w, r.h, kKeyRadius, kKeyBg);
+  d->drawRoundRect(r.x, r.y, r.w, r.h, kKeyRadius, edge);
+  drawClearCross(d, r, ink);
+}
+
 // The compose line (keyboard closed): the draft field only. EST-406 puts the send button on the
 // sheet's draft line just above the keyboard, so the closed line still only opens the sheet.
+// 2026-11-15 (S508): while there IS a draft, the field's right end carries the same X, so a draft that
+// was typed on the CardKB (the sheet stays closed) can still be discarded in one tap. The text's room
+// stops before it, and an empty composer draws exactly what it always did.
 void drawCompose(lgfx::LovyanGFX* d, const ChatView& v, const ChatLayout& g) {
   d->fillRect(g.compose.x, g.compose.y, g.compose.w, g.compose.h, kScreen);
   d->drawFastHLine(g.compose.x, g.compose.y, g.compose.w, kLine);
 
   d->fillRoundRect(g.field.x, g.field.y, g.field.w, g.field.h, kRadius, kFieldBg);
   d->drawRoundRect(g.field.x, g.field.y, g.field.w, g.field.h, kRadius, kLine);
+  if (draftClearable(v.draft) && !g.fieldClear.empty()) {
+    Rect text = g.field;
+    text.w = (int16_t)(g.fieldClear.x - 2 - g.field.x);
+    drawDraft(d, text, kFieldBg, v, false);
+    drawClearCross(d, g.fieldClear, kDim);
+    return;
+  }
   drawDraft(d, g.field, kFieldBg, v, false);
 }
 
@@ -432,6 +455,9 @@ void drawSheet(lgfx::LovyanGFX* d, const ChatView& v, const ChatLayout& g) {
   // narrower by exactly this rect, so no typed text can ever run under the arrow. It stays visible on
   // the emoji page too (which has no Send of its own).
   if (!g.sendBtn.empty()) drawSendButton(d, g.sendBtn, sendEnabled(v.draft));
+  // 2026-11-15 (S508): discarding the draft, one tap to the left of Send. Same two states: dim and
+  // inert while the draft is empty.
+  if (!g.clearBtn.empty()) drawClearButton(d, g.clearBtn, draftClearable(v.draft));
 
   if (v.emoji) {
     drawEmojiPage(d, v, g);
@@ -685,6 +711,11 @@ ChatHitResult chatScreenHit(const ChatView& v, int x, int y) {
       r.hit = ChatHit::SendDraft;
       return r;
     }
+    // 2026-11-15 (S508): the draft's X, just left of Send, on the same line.
+    if (draftClearable(v.draft) && !g.clearBtn.empty() && g.clearBtn.contains(x, y)) {
+      r.hit = ChatHit::ClearDraft;
+      return r;
+    }
     if (g.draft.contains(x, y)) {
       r.hit = ChatHit::Field;
       return r;
@@ -748,7 +779,12 @@ ChatHitResult chatScreenHit(const ChatView& v, int x, int y) {
     r.hit = ChatHit::Head;
     return r;
   }
-  // The whole compose row is the draft field: a tap anywhere on it opens the keyboard sheet.
+  // The whole compose row is the draft field: a tap anywhere on it opens the keyboard sheet. The one
+  // exception is the X in its right end while a draft exists (2026-11-15, S508): that tap discards.
+  if (draftClearable(v.draft) && !g.fieldClear.empty() && g.fieldClear.contains(x, y)) {
+    r.hit = ChatHit::ClearDraft;
+    return r;
+  }
   if (g.field.contains(x, y)) {
     r.hit = ChatHit::Field;
     return r;
@@ -822,6 +858,17 @@ PressTarget chatPressTarget(const ChatView& v, int x, int y) {
       t.kind = PressKind::Button;
       t.rect = g.sendBtn;
       return t;
+
+    // 2026-11-15 (S508): the draft's X, the same rule in both of its places: a pressed look only while
+    // it can act, on exactly the rectangle the hit test answered with.
+    case ChatHit::ClearDraft: {
+      if (!draftClearable(v.draft)) return t;
+      const Rect& r = v.osk ? g.clearBtn : g.fieldClear;
+      if (r.empty()) return t;
+      t.kind = PressKind::Button;
+      t.rect = r;
+      return t;
+    }
 
     case ChatHit::Advert:
       t.kind = PressKind::Button;

@@ -131,24 +131,24 @@ static void testCross() {
   const MapChrome chrome = mapChromeFor(L, false, false);
   const Rect mapCross = mapCentreCrossRect(chrome);
 
-  // Same rectangle as the Map screen's cross: 7x7, centred on (160,133).
+  // Same rectangle as the Map screen's cross: 7x7, centred on (160,131) since the 22 px bar (S508).
   CHECK(kMapCentreCrossArm == 3);
   CHECK(mapCross.w == 7 && mapCross.h == 7);
   CHECK(m.cross.x == mapCross.x && m.cross.y == mapCross.y);
   CHECK(m.cross.w == mapCross.w && m.cross.h == mapCross.h);
-  CHECK(m.cross.x == 157 && m.cross.y == 130);
+  CHECK(m.cross.x == 157 && m.cross.y == 128);
   CHECK(m.cross.x + m.cross.w / 2 == kMapCentreX);
   CHECK(m.cross.y + m.cross.h / 2 == kMapCentreY);
-  CHECK(kMapCentreX == 160 && kMapCentreY == 133);
-  CHECK(mapCentreCrossAt(160, 133).x == m.cross.x && mapCentreCrossAt(160, 133).y == m.cross.y);
+  CHECK(kMapCentreX == 160 && kMapCentreY == 131);
+  CHECK(mapCentreCrossAt(160, 131).x == m.cross.x && mapCentreCrossAt(160, 131).y == m.cross.y);
 
   // The one shared drawing: two 1 px lines, 7 px long, in the dark map ink, and NOTHING else (no
   // dot, no ring, no outline, no plate). The Map's own cross box produces the very same pixels.
   FakeDev picker;
   drawMapCentreCross(&picker, m.cross);
   CHECK(picker.count == 2);
-  CHECK(sameOp(picker.ops[0], 157, 133, 7, 1, kMapCrossInk));
-  CHECK(sameOp(picker.ops[1], 160, 130, 1, 7, kMapCrossInk));
+  CHECK(sameOp(picker.ops[0], 157, 131, 7, 1, kMapCrossInk));
+  CHECK(sameOp(picker.ops[1], 160, 128, 1, 7, kMapCrossInk));
 
   FakeDev map;
   drawMapCentreCross(&map, mapCross);

@@ -3,7 +3,8 @@
 //
 // Index: sorted 24-byte records <B3xIIQI> (z, x, y, offset, length), loaded into PSRAM once and
 // binary-searched. Tiles are decoded by JPEGDEC into a small PSRAM cache (8 x 256x256 RGB565), so
-// panning composites from memory instead of decoding on every drag. The view is 320x214, from the
+// panning composites from memory instead of decoding on every drag. The view is 320x218 (S508; 214
+// while the status bar was 26 px), from the
 // status bar's bottom row to the screen's floor (EST-374), composited into a canvas and pushed in
 // 16-row slices because one SPI transfer cannot exceed 64 KB.
 #include "map.h"
@@ -32,7 +33,7 @@ constexpr int kTile = 256;
 // both states. kViewTop is where it is pushed; the chrome's view, the cross and the picker all use
 // the same origin, so hiding the bars never moves the centre and never re-renders a tile.
 constexpr int kViewW = ui::kMapCanvasW;   // 320
-constexpr int kViewH = ui::kMapCanvasH;   // 214
+constexpr int kViewH = ui::kMapCanvasH;   // 218 (S508; 214 with the 26 px bar)
 constexpr int kViewTop = ui::kMapCanvasTop;   // 26: the status bar's bottom row
 constexpr size_t kMaxTile = 256 * 1024;
 constexpr uint32_t kRec = 24;
@@ -402,7 +403,7 @@ void mapScreenToLatLon(int x, int y, double& lat, double& lon) {
   const double cpx = lonToXf(s_cLon, rz) * kTile;
   const double cpy = latToYf(s_cLat, rz) * kTile;
   // EST-374: screen coordinates in, canvas coordinates out. The canvas starts at kViewTop, so a
-  // point on the screen's y 133 is canvas y 107, the projected view centre.
+  // point on the screen's y 131 is canvas y 109, the projected view centre (S508: the bar is 22 px).
   const double px = cpx + (x - kViewW / 2.0) / scale;
   const double py = cpy + ((y - kViewTop) - kViewH / 2.0) / scale;
   lon = xfToLon(px / kTile, rz);
@@ -417,7 +418,7 @@ void mapSetMarker(double lat, double lon) {
 
 void mapClearMarker() { s_marker = false; }
 
-// EST-351: the map chrome projects a contact or our own fix into the same 320x214 view the tiles
+// EST-351: the map chrome projects a contact or our own fix into the same 320x218 view the tiles
 // use. False only when the pack is not open; a point outside the view is still projected (the
 // caller decides whether it is worth drawing). EST-374: the result is in SCREEN coordinates (the
 // canvas origin is kViewTop), so a marker's y and the chrome's y are the same number.

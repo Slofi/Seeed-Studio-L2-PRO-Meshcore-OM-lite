@@ -7,7 +7,8 @@
 // Plain C++ (no LovyanGFX, no Arduino) so test/host can prove it with the system g++.
 //
 // The tiles are still map.cpp's job. EST-374: the canvas runs from the status bar's bottom edge to the
-// screen's bottom edge (320 x 214), in both states, and every piece of chrome here is drawn OVER it.
+// screen's bottom edge (320 x 218 since S508), in both states, and every piece of chrome here is
+// drawn OVER it.
 #pragma once
 
 #include <stdint.h>
@@ -43,7 +44,8 @@ constexpr int16_t kMapMarkerHitR = 11;
 // Traces and Names masks are 13 x 13, the + and - glyphs measure 12 and 5 px of ink in SansTitle).
 // 17 + 4 + 4 = 25 px, so the tabs start at x 295 and the map gains the 19 px the old 44 px column
 // took. The height is computed from the layout and never baked in. EST-374: the chip's 26 px tap
-// target above the top tab is what makes it 31 px instead of 32 (see kMapChipTapH).
+// target above the top tab took 1 px of the band, so it was 31; 2026-11-15 (S508) the 22 px status bar
+// gave the band 4 px back and the five tabs are 32 (see kMapChipTapH).
 constexpr int16_t kMapTabIconPad = 4;   // 4 px each side of the widest icon (the ticket's number)
 constexpr int16_t kMapTabGap = 1;
 
@@ -72,10 +74,10 @@ constexpr int16_t kMapZoomLabelGap = 2;  // chip -> label, chip target -> top ta
 // the status bar's bottom row. Inside it a chevron in kInk points right (">", the bars are out) or
 // left ("<", they are tucked).
 //
-// The tap target is 30 x 26 px and must never overlap the top tab's zone. The status bar above and
-// the target's own 26 px height leave the top tab starting at 54 (the 2 px gap under the target), so
-// five equal tabs in the 215 px band are 31 px each, not 32. That 1 px is the price of the ticket's
-// 26 px minimum without a zone that fights the top tab, and it is the only number this ticket takes
+// The tap target is 30 x 26 px and must never overlap the top tab's zone. The 22 px status bar above
+// and the target's own 26 px height leave the top tab starting at 50 (the 2 px gap under the target),
+// so five equal tabs in the 219 px band are 32 px each (S508; it was 31 with the 26 px bar). The
+// ticket's 26 px minimum still costs the band a pixel or two against the top tab, and it is the only number this ticket takes
 // away from EST-373.
 constexpr int16_t kMapChipSize = 22;
 constexpr int16_t kMapChipGap = kMapZoomLabelGap;
@@ -101,14 +103,15 @@ constexpr int16_t kMapCentreCrossArm = 3;   // 2 * 3 + 1 = 7 px
 //
 // EST-374 (Filip): the canvas is the FULL map area, from the status bar's bottom edge to the screen
 // floor, in BOTH states, so hiding the bars never moves the centre (and never needs a tile render:
-// the chrome is repainted over the cached canvas). kMapCanvasH is unchanged at 214 (240 - 26); what
-// changes is where those 214 rows sit. The old canvas was pushed at y 0, so 26 of its rows were
-// hidden under the status bar and the bottom row of the map band was a row short of the tab bar.
+// the chrome is repainted over the cached canvas). The canvas is whatever the bar leaves: 218 rows
+// since S508's 22 px bar (240 - 22), 214 while the bar was 26. The old canvas was pushed at y 0, so
+// its first rows were hidden under the status bar and the bottom row of the map band was a row short
+// of the tab bar.
 constexpr int16_t kMapCanvasW = kScreenW;                     // 320
-constexpr int16_t kMapCanvasTop = kStatusH;                   // 26, under the status bar
-constexpr int16_t kMapCanvasH = (int16_t)(kScreenH - kMapCanvasTop);   // 214
+constexpr int16_t kMapCanvasTop = kStatusH;                   // 22, under the status bar (S508)
+constexpr int16_t kMapCanvasH = (int16_t)(kScreenH - kMapCanvasTop);   // 218
 constexpr int16_t kMapCentreX = (int16_t)(kMapCanvasW / 2);            // 160
-constexpr int16_t kMapCentreY = (int16_t)(kMapCanvasTop + kMapCanvasH / 2);   // 133
+constexpr int16_t kMapCentreY = (int16_t)(kMapCanvasTop + kMapCanvasH / 2);   // 131
 
 // EST-417: one arrow press on the Map pans by a quarter of the canvas. That is the fixed step the
 // ticket asks for, expressed in the canvas it moves, and it is applied through om::mapPan() just as
@@ -159,7 +162,7 @@ struct MapMarker {
 
 struct MapChrome {
   Rect status;      // the status bar sits over the map and is never a map tap
-  Rect view;        // 0,26,320,214: the full canvas, the tiles' area and the touch area that pans
+  Rect view;        // 0,22,320,218: the full canvas, the tiles' area and the touch area that pans
   Rect chip;        // EST-374: the 22x22 hide/show chip, flush with the tabs' right edge
   Rect chipTap;     // EST-374: its 30x26 target (above the top tab, never on it)
   Rect chevron;     // EST-374: the chevron's box inside the chip
@@ -286,8 +289,11 @@ void mapTabRects(const MapChrome& c, MapTab out[kMapTabCount]);
 // ONE rectangle and there is no new number: the glyph's ink (12 x 9 for "+", 5 x 4 for "-") is
 // inside it. One helper for a zone, so neither the drawing nor the test can drift.
 constexpr Rect mapZoomGlyphRect(const Rect& zone) {
-  return Rect{(int16_t)(zone.x + (zone.w - kMapTabIconW) / 2),
-              (int16_t)(zone.y + (zone.h - kMapTabIconW) / 2), kMapTabIconW, kMapTabIconW};
+  // Centred with a rounding-half-up division: with an odd zone height and an odd box the plain
+  // divide lands 1 px high (2026-11-15, S508: the 32 px tabs made it visible, the test caught it), and
+  // one rectangle that is 1 px off the zone's own centre would be a lie in the name of the function.
+  return Rect{(int16_t)(zone.x + (zone.w - kMapTabIconW + 1) / 2),
+              (int16_t)(zone.y + (zone.h - kMapTabIconW + 1) / 2), kMapTabIconW, kMapTabIconW};
 }
 
 struct MapHit {

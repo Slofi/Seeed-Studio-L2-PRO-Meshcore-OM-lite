@@ -134,6 +134,17 @@ void drawTabIcon(lgfx::LovyanGFX* d, Tab t, int cx, int cy, uint16_t col) {
 
 }  // namespace
 
+// 2026-11-15 (S508): a 9 px X in any rectangle, from two 1 px lines. One implementation for the chat's
+// draft discard and the Nodes search's clear, because both draw it and neither wants a glyph.
+void drawClearCross(lgfx::LovyanGFX* d, const Rect& r, uint16_t ink) {
+  if (d == nullptr || r.empty()) return;
+  const int cx = r.x + r.w / 2;
+  const int cy = r.y + r.h / 2;
+  const int q = kClearIcon / 2;
+  d->drawLine(cx - q, cy - q, cx + q, cy + q, ink);
+  d->drawLine(cx + q, cy - q, cx - q, cy + q, ink);
+}
+
 namespace {
 
 // Defined with the text helpers below; declared here so drawEmoji() can use it.

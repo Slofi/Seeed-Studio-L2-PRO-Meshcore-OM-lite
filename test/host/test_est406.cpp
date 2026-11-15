@@ -184,10 +184,14 @@ static void testSendButtonLayout() {
       CHECK(g.sendBtn.h == g.draft.h);                        // it never overhangs the line
       CHECK(g.sendBtn.y == g.draft.y);
       CHECK(g.sendBtn.right() == L.width - kOskPad);          // the line's right end
-      CHECK(g.draft.right() + kOskKeyGap == g.sendBtn.x);     // text plate stops before it
+      // 2026-11-15 (S508): the draft's X sits between the text plate and Send; the plate stops
+      // before the X and the X before the button, so nothing can be drawn under either.
+      CHECK(g.draft.right() + kOskKeyGap == g.clearBtn.x);
+      CHECK(g.clearBtn.right() + kOskKeyGap == g.sendBtn.x);
+      CHECK(!g.draft.overlaps(g.clearBtn) && !g.clearBtn.overlaps(g.sendBtn));
       CHECK(!g.draft.overlaps(g.sendBtn));
-      CHECK(g.draft.right() < g.sendBtn.x);                   // nothing can be drawn under it
-      CHECK(g.draft.w == L.width - 2 * kOskPad - kSendBtnW - kOskKeyGap);
+      CHECK(g.draft.right() < g.clearBtn.x && g.clearBtn.right() < g.sendBtn.x);
+      CHECK(g.draft.w == L.width - 2 * kOskPad - kSendBtnW - kDraftClearW - 2 * kOskKeyGap);
       CHECK(g.draft.w - 2 * kFieldPadX > 200);                // the text room is still wide
       CHECK(g.sendBtn.bottom() + kOskDraftGap == g.keys[0][0].y);   // above the key rows
       CHECK(g.sendBtn.bottom() == g.draft.bottom());

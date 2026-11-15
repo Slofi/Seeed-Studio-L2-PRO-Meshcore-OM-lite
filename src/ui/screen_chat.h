@@ -88,6 +88,9 @@ enum class ChatHit : uint8_t {
   // EST-406: SendDraft is the composer's send button on the draft line. EmojiSend is gone: the emoji
   // page sends through that one button, which stays visible above the emoji grid.
   EmojiCell, EmojiCat, EmojiBack, SendDraft,
+  // 2026-11-15 (S508): the draft's X, on the keyboard sheet's draft line and inside the closed
+  // compose field. One answer for both places: discard what was typed.
+  ClearDraft,
   // EST-382: the ADVERT key and its two options. AdvertClose is a point in the menu that is not an
   // option (or a stray tap while it is open): it only closes the menu, never acts behind it.
   Advert, AdvertFlood, AdvertLocal, AdvertClose,

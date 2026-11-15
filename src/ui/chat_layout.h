@@ -72,7 +72,8 @@ uint32_t accentCodePoint(char key, bool shift);
 // accented s/c/z long press and the emoji page belong to it. The key rows are still the same sheet
 // (letters, 123, Del, Send); a field only filters the character keys it cannot accept.
 enum class KeyboardField : uint8_t { Chat = 0, NodeName, Base64Key, WifiPassword,
-                                     RptrPassword, RptrPosition, RptrRegion };   // EST-358/360
+                                     RptrPassword, RptrPosition, RptrRegion,
+                                     NodeSearch };   // 2026-11-15, S508: the Nodes search field
 
 // MeshCore's names: node_name[32] and ChannelDetails::name[32], so 31 bytes. AdvertDataParser::
 // isValidName rejects exactly [ ] \ : , ? * and accepts the rest of printable ASCII.
@@ -120,6 +121,15 @@ struct ChatLayout {
   // drawing and the tap (sendButtonHit), it is 30 x 26, and it is empty on the Settings / RPTR
   // editors, whose sheet keeps its Send key.
   Rect sendBtn;
+  // 2026-11-15 (S508): the draft's X on the SAME line, just left of the send button (26 x 26), and the
+  // Nodes search's own X at the end of its 18 px line. One rectangle each, drawn and answered only
+  // while there is something to clear: an empty draft's X is dim and does nothing, the send button's
+  // rule. The text plate stops short of it, so typed text never runs under the X.
+  Rect clearBtn;
+  // The X inside the CLOSED compose field's right end. Laid out always; drawn and answered only while
+  // a draft exists, so the row keeps its full-width look when there is nothing to clear. This is the
+  // CardKB's discard: with the sheet closed it is the only one-tap way back to an empty line.
+  Rect fieldClear;
   Rect keys[4][10];       // the DRAWN key rectangles (the mock's 4 px side pad stays visible)
   Rect keyHit[4][10];     // the touch rectangles: outer keys reach the screen edges, bottom row the floor
   uint8_t keyCount[4] = {0, 0, 0, 0};
@@ -137,6 +147,11 @@ struct ChatLayout {
 // EST-406: does the draft send? False for a null, empty or whitespace-only draft, which is the send
 // button's dim, no-action state. Plain C++ so test/host proves the rule the drawing and the shell use.
 bool sendEnabled(const char* draft);
+
+// 2026-11-15 (S508): what the draft's X acts on. Deliberately NOT sendEnabled(): a draft of spaces has
+// nothing to send but it IS something typed, so the X clears it. Empty is the only inert case, and the
+// dim X plus the no-op tap are one state, so the look and the action cannot disagree.
+inline bool draftClearable(const char* draft) { return draft != nullptr && draft[0] != 0; }
 
 // The send button's hit test: one rectangle, the one the button is drawn on. Cannot answer while the
 // layout has no button (the keyboard is closed or a Settings editor is up).
@@ -242,7 +257,7 @@ inline SelRowLayout selRowLayoutFor(const Rect& list, int channelCount, int dmCo
 }
 
 // --- EST-382: the ADVERT key and its Flood / Local dropdown -------------------------------------
-// The key sits in the header's freed right, exactly as tall as the Chat header (26 px), so its tap
+// The key sits in the header's freed right, exactly as tall as the Chat header (20 px since S508), so its tap
 // target and its drawing are the same rectangle. The dropdown hangs under it, right-aligned, with two
 // 36 px rows (about 1.3x the selector's 30 px rows).
 struct ChatAdvertLayout {

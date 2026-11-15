@@ -9,8 +9,11 @@
 
 #include "../fonts.h"   // om::useAppFont: restore the old screens' 12 px default before the frame closes
 #include "board.h"
+#include "ui/chat_layout.h"   // 2026-11-15: the search sheet's rectangles and key rows
+#include "ui/keyboard_draw.h"
 #include "ui/layout.h"
 #include "ui/nodes_header.h"
+#include "ui/nodes_search.h"   // the one matching rule and the sheet's "3 of 31"
 #include "ui/scroll_indicator.h"
 #include "ui/theme.h"
 
@@ -83,6 +86,97 @@ void drawNodeSheet(lgfx::LovyanGFX* d, const NodesView& v) {
 
 }  // namespace
 
+// ------------------------------------------------------------------ the Nodes search (S508, 2026-11-15)
+// Filip: "a magnifing glass that opens up a enter field to search. In the same row as '31 nodes
+// heared'". So the magnifier is the header row's right end and the field IS the row: nothing moves
+// when the search opens, and the list keeps every pixel it had.
+
+namespace {
+
+// The magnifier, from primitives so no face needs the glyph: a 9 px lens and a 4 px handle, centred in
+// the header row's slot. The slot (Layout::searchSlot) is the tap target, so the drawing is the answer.
+void drawSearchLens(lgfx::LovyanGFX* d, const Rect& slot, uint16_t col) {
+  const int cx = slot.x + slot.w / 2 - 1;
+  const int cy = slot.y + slot.h / 2 - 1;
+  d->drawCircle(cx, cy, 4, col);
+  d->drawLine(cx + 3, cy + 3, cx + 6, cy + 6, col);
+}
+
+// The header row: the count line and the magnifier, or, while searching, the field with the query and
+// the X. One function, so the count line can never be drawn under the magnifier's slot.
+void drawHeaderRow(lgfx::LovyanGFX* d, const NodesView& v) {
+  const Layout& L = l2();
+  const Rect head = L.listHeader();
+  const Rect slot = L.searchSlot();
+  const int cy = head.y + head.h / 2;
+
+  if (!v.search) {
+    char text[64];
+    nodesHeaderText(text, sizeof(text), v.count, v.heardLastHour, v.heardLastHourKnown);
+    drawTextEllipsis(d, FontRole::MonoMeta, kDim, kScreen, head.x + kRowPadX, cy,
+                     slot.x - kRowPadX - (head.x + kRowPadX), text);
+    drawSearchLens(d, slot, kDim);
+    return;
+  }
+
+  // Searching: the row is a field, its right end is the X (the same slot the lens was drawn in).
+  const Rect f = L.searchField();
+  d->fillRoundRect(f.x, f.y, f.w, f.h, kRadiusSm, kFieldBg);
+  d->drawRoundRect(f.x, f.y, f.w, f.h, kRadiusSm, v.searchKb ? kAcc : kLine);
+  const char* q = v.query ? v.query : "";
+  const int fcy = f.y + f.h / 2;
+  // How many of the contact table the query matched, at the field's right end ("3 of 31"). It lives
+  // HERE, not on the sheet: the shared sheet's own title line is drawn before its draft plate is filled
+  // (see ui/screen_rptr.cpp), so a title there is painted over. The header row stays visible above the
+  // sheet, so this is where the number is readable while typing.
+  char count[16];
+  nodeSearchCountText(count, sizeof(count), v.count, v.total);
+  const int countW = textWidth(d, FontRole::MonoMeta, count) + kComposeCountGap;
+  const int room = f.w - 2 * kFieldPadX - kCaretW - 1 - countW;
+  if (q[0] == 0) {
+    drawTextLeft(d, FontRole::MonoMeta, kDimmer, kFieldBg, f.x + kFieldPadX, fcy, "search nodes");
+  } else {
+    // The plate's room is measured for a 31-byte name at the mono advance; a longer query (only the
+    // CardKB can type one here) is ellipsised rather than drawn under the X.
+    const int w = textWidth(d, FontRole::MonoMeta, q);
+    if (w <= room) {
+      drawTextLeft(d, FontRole::MonoMeta, kInk, kFieldBg, f.x + kFieldPadX, fcy, q);
+      if (v.searchKb) {
+        d->fillRect(f.x + kFieldPadX + w, fcy - kCaretH / 2, kCaretW, kCaretH, kAcc);
+      }
+    } else {
+      drawTextEllipsis(d, FontRole::MonoMeta, kInk, kFieldBg, f.x + kFieldPadX, fcy, room, q);
+    }
+  }
+  drawTextRight(d, FontRole::MonoMeta, kDim, kFieldBg, f.right() - kFieldPadX, fcy, count);
+  // Ink while there is something to clear, dim when the X's only act is leaving the search.
+  drawClearCross(d, slot, q[0] != 0 ? kInk : kDimmer);
+}
+
+// The search sheet: the app's one keyboard, over the tab bar, exactly as the Settings and RPTR editors
+// draw it. Its rectangles come from chatLayoutFor() with the NodeSearch field, which is the same call
+// nodes_tab's tap test makes, so what is drawn and what answers cannot drift. Its Done key is the
+// sheet's Send, relabelled here (the search applies as it is typed, so nothing is sent).
+void drawSearchSheet(lgfx::LovyanGFX* d, const NodesView& v) {
+  const ChatLayout g = chatLayoutFor(l2(), true, false, v.searchNums, false,
+                                     KeyboardField::NodeSearch);
+  d->fillRoundRect(g.sheet.x, g.sheet.y, g.sheet.w, g.sheet.h + kOskRadius, kOskRadius, kSheet);
+  d->drawFastHLine(g.sheet.x, g.sheet.y, g.sheet.w, kLine);
+
+  // Keys only: the query lives in ONE place, the header row above the sheet (Filip, 2026-11-15:
+  // "why two search field for input?"). Its X is there too.
+  for (int r = 0; r < 4; ++r) {
+    KeyDef defs[10];
+    const int n = keyRow(v.searchNums, r, defs, KeyboardField::NodeSearch);
+    for (int c = 0; c < n && c < g.keyCount[r]; ++c) {
+      if (defs[c].kind == KeyKind::Send) snprintf(defs[c].label, sizeof(defs[c].label), "Done");
+      drawKeyCap(d, g.keys[r][c], defs[c], v.searchShift);
+    }
+  }
+}
+
+}  // namespace
+
 void nodesScreenDraw(const NodesView& view) {
   if (!omFrameBegin()) {
     omFrameEnd();
@@ -97,15 +191,27 @@ void nodesScreenDraw(const NodesView& view) {
   const Layout& L = l2();
   d->fillScreen(kScreen);
 
-  // The one-line header above the list: the node count lives here now, not in the top bar. It shows
-  // even when the table is empty ("0 nodes heard"), so the number is never a mystery.
-  char head[64];
-  nodesHeaderText(head, sizeof(head), view.count, view.heardLastHour, view.heardLastHourKnown);
-  const Rect h = L.listHeader();
-  drawTextLeft(d, FontRole::MonoMeta, kDim, kScreen, h.x + kRowPadX, h.y + h.h / 2, head);
+  // The one-line header above the list: the node count lives here now, not in the top bar, and the
+  // magnifier sits at its right end (2026-11-15). It shows even when the table is empty
+  // ("0 nodes heard"), so the number is never a mystery.
+  drawHeaderRow(d, view);
 
   if (view.count <= 0 || view.items == nullptr) {
-    drawEmptyState(d, L.listBody(), "No nodes yet", "Waiting for adverts. Heard nodes appear here.");
+    // The empty state is centred in what the reader can SEE: with the search sheet up the list body
+    // runs under it, so the box is cut at the sheet's top edge (Layout::listBodyAbove).
+    Rect empty = L.listBody();
+    if (view.searchKb) {
+      const ChatLayout g = chatLayoutFor(l2(), true, false, view.searchNums, false,
+                                         KeyboardField::NodeSearch);
+      empty = L.listBodyAbove(g.sheet.y);
+    }
+    if (view.search && view.total > 0) {
+      // One short line: drawEmptyState centres its sub without a width guard, so a long sentence
+      // would run off both edges (seen on the glass with a 59-character first try).
+      drawEmptyState(d, empty, "No matching nodes", "No heard node has that name.");
+    } else {
+      drawEmptyState(d, empty, "No nodes yet", "Waiting for adverts. Heard nodes appear here.");
+    }
   } else {
     // One clip for the whole list: a row scrolled half under the header is cut there. The full row
     // rect keeps the text at its true centre; the clip is what trims it, exactly like the visible
@@ -139,6 +245,9 @@ void nodesScreenDraw(const NodesView& view) {
   drawStatusBar(d, L, view.status);
   drawTabBar(d, L, view.tabs);
   drawNodeSheet(d, view);   // over the tab bar, like the chat's message sheet
+  // 2026-11-15 (S508): the search sheet, over everything (it replaces the tab bar while it is up). The
+  // node sheet and the search cannot be open together: opening the search closes the sheet.
+  if (view.searchKb) drawSearchSheet(d, view);
 
   // The old tabs share this frame and never set a font of their own; leave them the 12 px default.
   om::useAppFont(d);

@@ -44,7 +44,7 @@ static void testTabWidth() {
   // Heights are the layout's: the same 32 px for all five, computed from the band, not baked in.
   CHECK(c.names.h == c.traces.h && c.traces.h == c.lock.h && c.lock.h == c.zoomIn.h &&
         c.zoomIn.h == c.zoomOut.h);
-  CHECK(c.names.h == 31);   // EST-374: the chip target takes 1 px of the band
+  CHECK(c.names.h == 32);   // EST-374 took 1 px of the band; S508's 22 px bar gave 4 px back
   CHECK(c.zoomOut.bottom() == l2().tabbar.y);
 }
 
@@ -140,8 +140,8 @@ static void testCross() {
   const MapChrome c = mapChromeFor(l2(), false);
   const Rect d = mapCentreCrossRect(c);
   CHECK(d.w == 7 && d.h == 7);
-  CHECK(d.x == 157 && d.y == 130);   // EST-374: the canvas starts at y 26, so the centre is 133
-  CHECK(d.x + d.w / 2 == 160 && d.y + d.h / 2 == 133);
+  CHECK(d.x == 157 && d.y == 128);   // the canvas starts at y 22 (S508), so the centre is 131
+  CHECK(d.x + d.w / 2 == 160 && d.y + d.h / 2 == 131);
 
   // One dark ink, not the white kInk the outline used to carry.
   CHECK(kMapCrossInk == rgb565(0x202020));

@@ -20,10 +20,13 @@
 #include "timekeeper.h"
 #include "ui/age.h"
 #include "ui/chat_layout.h"
+#include "ui/compose_text.h"   // 2026-11-15: composeBackspace(), one whole code point
+#include "ui/keys.h"   // 2026-11-15: editorKeyAt(), the sheet's key under a point
 #include "ui/long_press.h"
 #include "ui/node_info.h"
 #include "ui/node_info_layout.h"
 #include "ui/node_menu.h"
+#include "ui/nodes_search.h"   // the one matching rule
 #include "ui/press_targets.h"
 #include "ui/screen_node_info.h"
 #include "ui/screen_nodes.h"
@@ -60,6 +63,18 @@ static void drawHome();
 // mesh is down or nothing has been heard yet; 0 is a real answer and draws the empty state.
 
 static om::ui::NodeItem* g_nodes = nullptr;   // PSRAM, allocUiBuffers()
+// 2026-11-15 (S508): the search. g_nodes stays the WHOLE contact table (the sheet's actions, the Info
+// page and the USB answers all work by contact index), g_nodesShown is what the filter left in list
+// order and g_nodeRow maps a shown row back to its contact. The screen draws exactly the rows the tap
+// test walks, which is the rule every other list follows.
+static om::ui::NodeItem* g_nodesShown = nullptr;   // PSRAM, allocUiBuffers()
+static int g_nodeRow[om::nodes_tab::kNodeCap] = {0};   // shown row -> contact index
+static int g_nodeShown = 0;
+static bool g_nodeSearch = false;      // the header row is a field
+static bool g_nodeSearchKb = false;    // the keyboard sheet is up
+static bool g_nodeSearchNums = false;  // the sheet's 123 page
+static bool g_nodeSearchShift = false;
+static char g_nodeQuery[om::ui::kNodeSearchMaxBytes + 1] = "";   // what is typed, 31 bytes at most
 // refreshNodes()'s copy of the contact table (64 x 92 B): also PSRAM, never the loop stack.
 static om::MeshContact* g_contactScratch = nullptr;
 static int g_nodeCount = 0;
@@ -90,6 +105,30 @@ static om::ui::NodeInfoModel g_nodeInfoModel;
 static int g_nodeInfoScroll = 0;           // EST-400: the Info page's body offset (0 when opened)
 static int g_nodeInfoScroll0 = 0;          // the finger-down base for that drag
 static bool g_newNodeDot = false;          // a contact was added since Nodes was last opened
+
+// 2026-11-15 (S508): what the filter left, in the contact table's own order (so favourites still come
+// first). Cheap on purpose: the same copy refreshNodes already makes, walked once.
+static void rebuildShown() {
+  if (g_nodesShown == nullptr) {
+    g_nodeShown = 0;
+    return;
+  }
+  g_nodeShown = 0;
+  for (int i = 0; i < g_nodeCount && g_nodeShown < kNodeCap; ++i) {
+    if (!om::ui::nodeSearchMatches(g_nodes[i].name, g_nodeQuery)) continue;
+    g_nodesShown[g_nodeShown] = g_nodes[i];
+    g_nodeRow[g_nodeShown] = i;
+    ++g_nodeShown;
+  }
+}
+
+// A contact index as the row the list is showing it in, or -1 when the filter hides it.
+static int shownRowOf(int contact) {
+  for (int r = 0; r < g_nodeShown; ++r) {
+    if (g_nodeRow[r] == contact) return r;
+  }
+  return -1;
+}
 
 static void refreshNodes() {
   // EST-357: the copy is 64 x MeshContact in PSRAM (g_contactScratch), not internal .bss and not the
@@ -138,10 +177,16 @@ static void refreshNodes() {
     }
   }
   if (g_nodeSel >= n) g_nodeSel = n - 1;
+  // 2026-11-15 (S508): the filter runs on every refresh, so a new advert shows up in a filtered list
+  // the moment it matches, and a removed contact leaves it. A hidden selection stays selected (the
+  // contact index is untouched); the list simply does not highlight it.
+  rebuildShown();
   // EST-414: the drag's give past either end (listGiveScroll's kSelGive) is part of the scroll while
   // the finger is down, so this refresh must not clamp it away or the Nodes list would stop hard at
   // its last row again. Outside a drag the clamp is absolute; releaseSnap() does the same on release.
-  const int maxScroll = om::ui::l2().maxScroll(n);
+  // The scroll is clamped to the SHOWN rows: a filter that leaves two rows must not leave the old
+  // scroll, or the two rows would be drawn above the list's top edge.
+  const int maxScroll = om::ui::l2().maxScroll(g_nodeShown);
   g_nodeScroll = g_nodeDrag ? om::ui::listGiveScroll(0, g_nodeScroll, maxScroll)
                             : om::ui::listSnapScroll(g_nodeScroll, maxScroll);
 }
@@ -226,13 +271,21 @@ static void openNodeInfo(int node) {
 static void buildNodesView(om::ui::NodesView& view) {
   view = om::ui::NodesView();
   buildStatus(view.status);
-  view.items = g_nodes;
-  view.count = g_nodeCount;
-  view.selected = g_nodeSel;
+  view.items = g_nodesShown;
+  view.count = g_nodeShown;
+  view.total = g_nodeCount;
+  // The selection is a CONTACT index (the sheet and the Info page work by it), so the list is told
+  // which row that contact is in; -1 when the filter hides it, and then no row is highlighted.
+  view.selected = shownRowOf(g_nodeSel);
   view.scroll = g_nodeScroll;
   view.tabs = currentTabBar(om::ui::Tab::Nodes);
   view.heardLastHour = g_nodeLastHour;
   view.heardLastHourKnown = g_nodeLastHourKnown;
+  view.search = g_nodeSearch;
+  view.searchKb = g_nodeSearchKb;
+  view.searchNums = g_nodeSearchNums;
+  view.searchShift = g_nodeSearchShift;
+  view.query = g_nodeQuery;
   if (g_nodeTraceOpen) {
     view.trace = &g_nodeTrace;
     view.menuTitle = g_nodeTraceTitle;
@@ -374,11 +427,109 @@ static void handleNodeAction(om::ui::NodeAction action, int node) {
   }
 }
 
+// ------------------------------------------------------- Nodes search: the state machine (S508, 2026-11-15)
+// The rectangles are ui/screen_nodes.cpp's own (the same chatLayoutFor() call), so what is drawn and
+// what answers a tap are one set of numbers. Everything here is about WHICH node list is shown: the
+// filter runs in refreshNodes(), so every door that changes the query ends in drawHome().
+
+static om::ui::ChatLayout searchLayout() {
+  return om::ui::chatLayoutFor(om::ui::l2(), true, false, g_nodeSearchNums, false,
+                               om::ui::KeyboardField::NodeSearch);
+}
+
+static void enterSearch() {
+  closeNodeSheets();   // the search owns the screen: no node sheet over it
+  g_nodeInfo = -1;
+  g_nodeSearch = true;
+  g_nodeSearchKb = true;
+  g_nodeSearchNums = false;
+  g_nodeSearchShift = false;
+  g_nodeQuery[0] = 0;   // a fresh search never inherits the last one
+  g_nodeScroll = 0;
+  Serial.printf("[nodes] search open, %d contact(s)\n", g_nodeCount);
+  drawHome();
+}
+
+static void leaveSearch() {
+  g_nodeSearch = false;
+  g_nodeSearchKb = false;
+  g_nodeQuery[0] = 0;
+  g_nodeScroll = 0;
+  Serial.printf("[nodes] search closed\n");
+  drawHome();
+}
+
+// The query changed: filter and read the result from its first row, the way a search should read.
+static void searchChanged() {
+  g_nodeScroll = 0;
+  drawHome();
+}
+
+// One key of the sheet, applied through the same functions the CardKB uses.
+static void applySearchKey(const om::ui::EditorKeyHit& k) {
+  switch (k.kind) {
+    case om::ui::KeyKind::Char:  searchChar(k.ch); break;
+    case om::ui::KeyKind::Space: searchChar(' '); break;
+    case om::ui::KeyKind::Del:   searchBackspace(); break;
+    case om::ui::KeyKind::Shift:
+      g_nodeSearchShift = !g_nodeSearchShift;
+      drawHome();
+      break;
+    case om::ui::KeyKind::Mode:
+      g_nodeSearchNums = !g_nodeSearchNums;
+      g_nodeSearchShift = false;
+      drawHome();
+      break;
+    case om::ui::KeyKind::Send:  searchConfirm(); break;   // the sheet's Done
+    default: break;
+  }
+}
+
 }  // namespace
 
-void begin(const Host& host, ui::NodeItem* items, MeshContact* scratch) {
+void searchChar(char c) {
+  if (!g_nodeSearch || c == 0) return;
+  const size_t n = strlen(g_nodeQuery);
+  if (n + 1 >= sizeof(g_nodeQuery)) return;   // 31 bytes, a contact name's own cap
+  g_nodeQuery[n] = c;
+  g_nodeQuery[n + 1] = 0;
+  searchChanged();
+}
+
+void searchBackspace() {
+  if (!g_nodeSearch) return;
+  om::ui::composeBackspace(g_nodeQuery);   // one whole code point, as the sheet's Del does
+  searchChanged();
+}
+
+void searchConfirm() {
+  if (!g_nodeSearch) return;
+  g_nodeSearchKb = false;   // Done: the sheet goes, the filter stays
+  drawHome();
+}
+
+void searchClose() {
+  if (!g_nodeSearch) return;
+  if (g_nodeSearchKb) {     // one layer up at a time: the sheet, then the query, then the search
+    g_nodeSearchKb = false;
+    drawHome();
+    return;
+  }
+  if (g_nodeQuery[0] != 0) {
+    g_nodeQuery[0] = 0;
+    searchChanged();
+    return;
+  }
+  leaveSearch();
+}
+
+bool searchOpen() { return g_nodeSearch; }
+bool searchKbOpen() { return g_nodeSearchKb; }
+
+void begin(const Host& host, ui::NodeItem* items, ui::NodeItem* shown, MeshContact* scratch) {
   s_host = host;
   g_nodes = items;
+  g_nodesShown = shown;
   g_contactScratch = scratch;
 }
 
@@ -393,6 +544,29 @@ bool tap(int x, int y, bool longPress) {
       g_nodeInfo = -1;
       drawHome();
     }
+    return true;
+  }
+  // 2026-11-15 (S508): the search sheet owns every tap while it is up. A key applies; the sheet's X
+  // clears; anything else inside the sheet (its title line, a 2 px gap) does nothing; a tap ABOVE the
+  // sheet closes it and is SPENT, the chat's own overlay rule (EST-339), so nothing behind the
+  // keyboard is pressed. The filter stays: closing the keyboard is not clearing the search.
+  if (g_nodeSearchKb) {
+    const om::ui::ChatLayout g = searchLayout();
+    if (g.sheet.contains(x, y)) {
+      const om::ui::EditorKeyHit k = om::ui::editorKeyAt(
+          g, om::ui::KeyboardField::NodeSearch, g_nodeSearchNums, g_nodeSearchShift, x, y);
+      if (k.pressed) {
+        applySearchKey(k);
+        return true;
+      }
+      if (!g.clearBtn.empty() && g.clearBtn.contains(x, y)) {
+        g_nodeQuery[0] = 0;
+        searchChanged();
+      }
+      return true;
+    }
+    g_nodeSearchKb = false;
+    drawHome();
     return true;
   }
   // A sheet over the Nodes list: a row is its action, the header or anything outside closes it.
@@ -415,13 +589,32 @@ bool tap(int x, int y, bool longPress) {
     }
     return true;
   }
-  const int row = L.rowAt(x, y, g_nodeScroll, g_nodeCount);
+  // The header row: its whole width opens the search (the magnifier is the sign, the row is the
+  // target). While searching the SAME row's right end is the X: it clears the query, and on an empty
+  // query it leaves the search and gives the row back to the count line.
+  if (L.listHeader().contains(x, y)) {
+    if (!g_nodeSearch) {
+      enterSearch();
+      return true;
+    }
+    if (g_nodeQuery[0] != 0) {
+      g_nodeQuery[0] = 0;
+      searchChanged();
+      return true;
+    }
+    leaveSearch();
+    return true;
+  }
+  // Rows are SHOWN rows: the filter's list, mapped back to the contact the sheet and the Info page
+  // work with.
+  const int row = L.rowAt(x, y, g_nodeScroll, g_nodeShown);
   if (row >= 0) {
+    const int contact = g_nodeRow[row];
     if (longPress) {
-      openNodeMenu(row);   // EST-342: a plain tap still just selects (Filip's rule)
+      openNodeMenu(contact);   // EST-342: a plain tap still just selects (Filip's rule)
     } else {
-      g_nodeSel = row;
-      Serial.printf("[nodes] select %d\n", row);   // EST-399: the row, not the node's name
+      g_nodeSel = contact;
+      Serial.printf("[nodes] select %d\n", contact);   // EST-399: the row, not the node's name
       drawHome();
     }
     return true;
@@ -440,6 +633,21 @@ ui::PressTarget pressTarget(int x, int y) {
     }
     return t;
   }
+  // 2026-11-15 (S508): the search sheet's keys and its X are the pressed look's targets; anything else
+  // in the sheet is consumed (it does nothing), and a tap above it only closes it.
+  if (g_nodeSearchKb) {
+    const om::ui::ChatLayout g = searchLayout();
+    const om::ui::EditorKeyHit k = om::ui::editorKeyAt(
+        g, om::ui::KeyboardField::NodeSearch, g_nodeSearchNums, g_nodeSearchShift, x, y);
+    if (k.pressed && k.row >= 0 && k.col >= 0) {
+      t.kind = om::ui::PressKind::Button;
+      t.rect = g.keys[k.row][k.col];
+    } else if (!g.clearBtn.empty() && g.clearBtn.contains(x, y)) {
+      t.kind = om::ui::PressKind::Button;
+      t.rect = g.clearBtn;
+    }
+    return t;
+  }
   // A Nodes sheet is over the list: a row is its action, the header closes it (consumed).
   if (g_nodeMenu >= 0 || g_nodeTraceOpen) {
     om::ui::NodesView sheet;
@@ -452,12 +660,21 @@ ui::PressTarget pressTarget(int x, int y) {
     // The sheet's header or a gap: it only closes (consumed), so nothing is pressed.
     return t;
   }
-  return om::ui::pressTargetForNodesRow(L, g_nodeScroll, g_nodeCount, x, y);
+  // The header row is one button (the magnifier, or the X while searching): its slot is the pressed
+  // rectangle, because that is what the eye reads as the control.
+  if (L.listHeader().contains(x, y)) {
+    t.kind = om::ui::PressKind::Button;
+    t.rect = L.searchSlot();
+    return t;
+  }
+  return om::ui::pressTargetForNodesRow(L, g_nodeScroll, g_nodeShown, x, y);
 }
 
-bool overlayOpen() { return g_nodeInfo >= 0 || g_nodeMenu >= 0 || g_nodeTraceOpen; }
+bool overlayOpen() {
+  return g_nodeInfo >= 0 || g_nodeMenu >= 0 || g_nodeTraceOpen || g_nodeSearchKb;
+}
 
-bool modalOpen() { return g_nodeMenu >= 0 || g_nodeTraceOpen; }
+bool modalOpen() { return g_nodeMenu >= 0 || g_nodeTraceOpen || g_nodeSearchKb; }
 
 // EST-417: one arrow press scrolls this screen one row, clamped by the SAME rule a finger's release
 // applies (ui/layout.h listSnapScroll) and by this screen's own ceiling. `dir` is +1 for the row
@@ -476,7 +693,8 @@ void scrollByRow(int dir) {
     drawHome();
     return;
   }
-  const int maxScroll = om::ui::l2().maxScroll(g_nodeCount);
+  // The scroll clamp is the SHOWN list's (2026-11-15): a filtered list of two rows has no scroll.
+  const int maxScroll = om::ui::l2().maxScroll(g_nodeShown);
   const int next = om::ui::listSnapScroll(g_nodeScroll + dir * (int)om::ui::kRowH, maxScroll);
   if (next == g_nodeScroll) return;
   g_nodeScroll = next;
@@ -500,6 +718,14 @@ void selectByName(const char* name) {
     }
   }
   if (at >= 0) g_nodeSel = at;
+  // 2026-11-15 (S508): this is a jump from another screen (Chat > Node details), so a filter left over
+  // from the Nodes screen must not hide the node being jumped to.
+  if (g_nodeSearch) {
+    g_nodeSearch = false;
+    g_nodeSearchKb = false;
+    g_nodeQuery[0] = 0;
+  }
+  g_nodeScroll = 0;
 }
 
 void setTrace(const ui::TraceView& tv, const char* title) {
@@ -523,7 +749,9 @@ void holdPress(int x, int y, uint32_t now) {
   // press anywhere else, or while a sheet is open, never does. The release of a short press is
   // still an ordinary tap, so a plain tap keeps doing what it did.
   if (!visible() || g_nodeInfo >= 0 || g_nodeMenu >= 0 || g_nodeTraceOpen) return;
-  if (om::ui::l2().rowAt(x, y, g_nodeScroll, g_nodeCount) >= 0) {
+  // 2026-11-15 (S508): the header row and the search sheet are not rows, so a hold on either never
+  // arms; a hold on a filtered-out contact cannot happen either, because its row is not drawn.
+  if (om::ui::l2().rowAt(x, y, g_nodeScroll, g_nodeShown) >= 0) {
     g_nodeHold.press(x, y, now);
     g_nodeHoldArmed = true;
   }
@@ -577,7 +805,7 @@ void dragMove(int dy, uint32_t& lastRender) {
     // nodeInfoDragScroll moved there in EST-414) keeps the sign right and allows kSelGive px past
     // either end; releaseSnap() snaps it back.
     g_nodeDrag = true;   // the refresh must keep this give (EST-414)
-    const int maxScroll = om::ui::l2().maxScroll(g_nodeCount);
+    const int maxScroll = om::ui::l2().maxScroll(g_nodeShown);   // the SHOWN rows (2026-11-15)
     const int next = om::ui::listGiveScroll(g_nodeScroll0, dy, maxScroll);
     g_nodeScroll = next;
     if (millis() - lastRender > 60) {
@@ -603,7 +831,7 @@ void releaseSnap(bool dragging) {
     // snap rule (EST-414); the last 60 ms of a drag may not have been drawn, so the final position
     // is always drawn here.
     g_nodeDrag = false;   // the drag is over: the refresh clamps absolutely again
-    const int maxScroll = om::ui::l2().maxScroll(g_nodeCount);
+    const int maxScroll = om::ui::l2().maxScroll(g_nodeShown);   // the SHOWN rows (2026-11-15)
     const int clamped = om::ui::listSnapScroll(g_nodeScroll, maxScroll);
     const bool changed = clamped != g_nodeScroll;
     g_nodeScroll = clamped;

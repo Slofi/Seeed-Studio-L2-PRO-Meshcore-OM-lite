@@ -311,14 +311,20 @@ ChatLayout chatLayoutFor(const Layout& L, bool osk, bool replying, bool nums, bo
 
     // The draft field is the whole compose row: the Send button moved into the keyboard (Filip,
     // 2026-11-10) and the keyboard button is gone too (tapping the field opens the sheet).
+    // EST-S517-size: the DRAWN plate stays kFieldH; the TAP band is the whole compose row, so the
+    // few pixels above and below the plate are the same door and the pressed look covers them.
     const int16_t rowY = (int16_t)(g.compose.y + 1 + (kComposeH - 1 - kFieldH) / 2);
     g.field = Rect{(int16_t)(g.compose.x + kComposePadX), rowY,
                    (int16_t)(g.compose.w - 2 * kComposePadX), kFieldH};
+    g.fieldTap = g.compose;
     // 2026-11-15 (S508): the X inside the field's right end. The row keeps its full width; the X is
     // drawn and answered only while a draft exists, so an empty composer looks exactly as it did.
     g.fieldClear = Rect{(int16_t)(g.field.right() - kFieldPadX - kFieldClearW),
                         (int16_t)(g.field.y + (g.field.h - kFieldClearH) / 2), kFieldClearW,
                         kFieldClearH};
+    // EST-S517-size: the 14 px X gets a 30 x 30 finger target, centred and moved inside the compose
+    // row, so it can never reach into the tab bar below (the row is exactly kTapMin tall).
+    g.fieldClearTap = tapRectAround(g.fieldClear, g.compose);
   }
 
   // The selector drops down over the message area: the header's bottom edge to the compose line (or
@@ -354,6 +360,11 @@ ChatLayout chatLayoutFor(const Layout& L, bool osk, bool replying, bool nums, bo
       g.clearBtn = Rect{(int16_t)(g.sendBtn.x - kOskKeyGap - kDraftClearW), (int16_t)y,
                         kDraftClearW, draftH};
       g.draft = Rect{kOskPad, (int16_t)y, (int16_t)(g.clearBtn.x - kOskKeyGap - kOskPad), draftH};
+      // EST-S517-size: both keys are DRAWN 26 px tall (the line's height) and their TAP rectangles
+      // are kTapMin square, centred on the line and still inside the sheet. They touch on Send's
+      // left edge and never overlap, so the X's margin is not Send's target.
+      g.sendBtnTap = tapRectAround(g.sendBtn, g.sheet);
+      g.clearBtnTap = tapRectAround(g.clearBtn, g.sheet, -32768, g.sendBtn.x);
       y += draftH + kOskDraftGap;
     } else if (field != KeyboardField::NodeSearch) {
       g.draft = Rect{kOskPad, (int16_t)y, innerW, draftH};

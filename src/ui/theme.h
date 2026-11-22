@@ -124,9 +124,18 @@ constexpr int16_t kScreenW    = 320;
 constexpr int16_t kScreenH    = 240;
 
 constexpr int16_t kStatusH    = 22;
-constexpr int16_t kTabH       = 25;
+// EST-S517-size (Filip, 2026-11-22: "increase the UI, so it is easier to select channels, etc. Look
+// through it, and enlarge the tap space on those"): the two bars and every list row grow for a
+// fingertip. ONE constant each, so a follow-up change is one number. The tab bar is 30 instead of
+// 25, the list row 36 instead of 30. Taller rows centre their text vertically; they never enlarge a
+// font.
+constexpr int16_t kTabH       = 30;
 constexpr int16_t kTabTopLine = 2;
-constexpr int16_t kRowH       = 30;
+constexpr int16_t kRowH       = 36;
+// EST-S517-size: the smallest finger target this UI hands out. A control drawn smaller than this
+// keeps its drawn size and gets an invisible margin (tapRectAround() in layout.h), never a second
+// drawing. 30 px is the ticket's minimum for a finger-sized target.
+constexpr int16_t kTapMin     = 30;
 
 constexpr int16_t kStatusPadX = 6;
 constexpr int16_t kStatusGap  = 6;
@@ -181,19 +190,23 @@ constexpr int16_t kTypeDot    = 6;
 
 // The Nodes screen's one-line header above the list ("4 nodes heard · 2 in the last hour"), in mono
 // dim. It is part of the content, so the rows start below it and the tap bands use the same split.
-constexpr int16_t kNodesHeadH = 18;
+// EST-S517-size: 30 px, because this row IS a finger target (a tap anywhere on it opens the search,
+// and the magnifier / X slot answers too). 18 px was a mouse target. The count line is centred in
+// the taller band; no font grew. The list below shows one row fewer (the scroll still reaches them).
+constexpr int16_t kNodesHeadH = 30;
 
 // The Nodes search (2026-11-15, S508, Filip: "a magnifing glass that opens up a enter field to
 // search. In the same row as '31 nodes heared'".) The magnifier sits at the right end of that same
-// header row; its slot is the row's full height and 22 px wide, so the whole slot answers rather than
-// the 13 px glyph. While searching, the row IS the field: a 14 px plate inside the 18 px row, with the
+// header row; its slot is the row's full height and 30 px wide, so the whole slot answers rather than
+// the 13 px glyph. While searching, the row IS the field: a 16 px plate inside the 30 px row, with the
 // same slot at its right end as the X (an empty query's X leaves the search).
 constexpr int16_t kNodeSearchGlyph   = 13;   // the lens, drawn from primitives
-constexpr int16_t kNodeSearchSlotW   = 22;   // the tap target: the glyph plus 4 px each side
+constexpr int16_t kNodeSearchSlotW   = kTapMin;   // EST-S517-size: the slot is a finger target
 constexpr int16_t kNodeSearchSlotH   = kNodesHeadH;
 // 2026-11-15 (Filip, on the glass: "any text that is typed and the results number are cutting the
-// lower search field border"): the plate is 16 px, not 14. The row is 18, so 16 keeps a 1 px margin
-// above and below while the 10 px mono line gets 2 px of air from the border on each side.
+// lower search field border"): the plate is 16 px, not 14. The row is 30, so the plate is centred
+// with 7 px above and below while the 10 px mono line gets 2 px of air from the border on each side.
+// EST-S517-size: the plate's drawn size is left as it is; the row around it is the tap target.
 constexpr int16_t kNodeSearchFieldH  = 16;   // the plate inside the row
 constexpr int16_t kNodeSearchGap     = 5;    // plate -> the X's slot
 constexpr int16_t kNodeSearchMaxBytes = 31;  // a contact name is 31 bytes (meshcore's name cap)
@@ -255,14 +268,20 @@ constexpr int16_t kGearSize   = 13;  // the vector gear mask (tools/mkicons.py),
 // .osk) rounded to whole pixels for the panel.
 // Header row (replaces the chip strip, Filip 2026-11-10): the open chat's name and a down chevron on
 // the left, the gold dot counting unread in the OTHER chats on the right, 1 px bottom line.
-constexpr int16_t kHeadH        = 23;
+// EST-S517-size: the Info page's back header is a finger target, so it is 30 px, the same minimum
+// every other tap target in the app now meets. Its rows below simply scroll.
+constexpr int16_t kHeadH        = kTapMin;
 // EST-382: the Chat page's header carries the shortened chat selector AND the ADVERT key. The ticket
 // asked for a 30 x 26 tap target and the drawn rectangle IS the tap target, so the header was 26 px.
 // 2026-11-15 (S508, Filip: "make the Advert button slimer in hight, so it fits better; leave the advert
 // options same as they are now"): the key and the header are 20 px. That is under the old 30 x 26 on
 // purpose: the key is 62 px wide and sits alone in the header's band, and what he asked for is a
 // smaller key, not a smaller dropdown. The 6 px it gives back go to the message band.
-constexpr int16_t kAdvertH       = 20;
+// EST-S517-size (Filip, 2026-11-22: "enlarge the tap space"): the header goes back to kTapMin. The
+// ADVERT key, the chat name and the chevron are ONE 30 px band now, so the drawn key IS its tap
+// rectangle again (no margin reaching up into the status bar or down into a message). It costs the
+// message band 10 px; the chat shows one or two lines fewer, never a font change.
+constexpr int16_t kAdvertH       = kTapMin;
 constexpr int16_t kChatHeadH    = kAdvertH;
 constexpr int16_t kHeadPadX     = 8;
 constexpr int16_t kHeadChevronW = 7;   // the down chevron drawn after the name (two 4 px lines)
@@ -272,8 +291,8 @@ constexpr int16_t kElsewhereGap = 4;
 constexpr int16_t kElsewhereW   = 20;  // room kept for its count ("99+"), so the name never jumps
 
 // EST-382: the ADVERT key in the Chat header and its small Flood / Local dropdown. The key is 62 wide
-// and as tall as the header (kAdvertH), the option rows are 36 px (about 1.3x the selector's 30 px
-// rows) and unchanged by the 2026-11-15 slimming.
+// and as tall as the header (kAdvertH), the option rows are 36 px (the selector's rows now) and
+// unchanged by the 2026-11-15 slimming.
 constexpr int16_t kAdvertW       = 62;
 constexpr int16_t kAdvertGap     = 6;   // selector -> key
 constexpr int16_t kAdvertOptW    = 76;  // wide enough for "Flood" + padding
@@ -283,16 +302,18 @@ constexpr int16_t kSelMonoAdvance = 6;  // FontRole::MonoMeta: one advance per g
 
 // The chat selector (the dropdown over the message area). Section labels, two-line chat rows and the
 // pinned "Manage channels" row at the panel's floor.
+// EST-S517-size: both rows are kRowH (36) now, the same finger row as every list, and the two text
+// lines move with them (12 and 24 from the row's top, the same 12 px pitch centred in 36).
 constexpr int16_t kSelPadX      = 7;
-constexpr int16_t kSelRowH      = 30;  // mock list rows: min 30 px
+constexpr int16_t kSelRowH      = kRowH;  // mock list rows: min 30 px
 constexpr int16_t kSelSectionH  = 15;  // "Channels" / "Direct messages"
 constexpr int16_t kSelEmptyH    = 22;  // "No direct messages yet"
-constexpr int16_t kSelManageH   = 30;  // the last row: Manage channels >
+constexpr int16_t kSelManageH   = kRowH;  // the last row: Manage channels >
 constexpr int16_t kSelDot       = 5;   // the open chat's gold dot in the list
 constexpr int16_t kSelDotGap    = 6;   // dot -> name
 constexpr int16_t kSelGap       = 6;   // name -> age, preview -> unread count
-constexpr int16_t kSelLine1Cy   = 9;   // from the row's top: name / age
-constexpr int16_t kSelLine2Cy   = 21;  // from the row's top: sender and the start of the text
+constexpr int16_t kSelLine1Cy   = 12;  // from the row's top: name / age
+constexpr int16_t kSelLine2Cy   = 24;  // from the row's top: sender and the start of the text
 constexpr int16_t kSelCountH    = 10;  // EST-382: the unread count's own rect on line 2
 constexpr int16_t kSelChevronW  = 5;   // the right chevron of the Manage row
 // A drag stretches the list this many px past either end and the release snaps it back (the same
@@ -325,7 +346,10 @@ constexpr int16_t kMsgStampW   = 5 * 6;
 // 27 px keeps the field at 20 px and the line 3 px inside the edges. No Send button (Filip,
 // 2026-11-10) and no keyboard button either (Filip, 2026-11-10: "remove the keyboard icon, tapping
 // the message line already brings it up"): the field is the whole compose row.
-constexpr int16_t kComposeH     = 27;   // 1 px top line + 3 px + 20 px field + 3 px
+// EST-S517-size: the row is kTapMin (30), so a tap anywhere on it opens the keyboard and the draft's
+// X gets a full 30 x 30 target inside it. The DRAWN field stays 20 px (kFieldH), centred; the row
+// around it is the finger band. The 3 px it costs come out of the message band.
+constexpr int16_t kComposeH     = kTapMin;   // 1 px top line + 5 px + 20 px field + 4 px
 constexpr int16_t kComposePadX  = 6;
 constexpr int16_t kFieldH       = 20;
 constexpr int16_t kFieldPadX    = 5;
@@ -341,25 +365,30 @@ constexpr int16_t kComposeCountGap = 4;   // draft tail -> counter
 constexpr int16_t kMissingExtra = 2;
 constexpr int16_t kMissingBoxH  = 6;
 
-// Keyboard sheet: .osk padding 4px, a 15 px .draft line, key rows 2 px apart; keys "about 22 px"
-// (the ticket). 4 + 18 + 3 + 4*22 + 3*2 + 4 = 123 px, so the sheet covers the tab bar completely.
+// Keyboard sheet: .osk padding 4px, a draft line, key rows 2 px apart; keys "about 22 px" was the
+// old ticket. EST-S517-size: 26 px, the value Filip agreed to try. 4 + 26 + 3 + 4*26 + 3*2 + 4 =
+// 147 px (168 with the reply bar), so the sheet still covers the tab bar completely and the message
+// band above it keeps at least one full line, even with the reply bar (the tight case; host-tested).
 // EST-406: the CHAT's draft line is kSendBtnH tall, because the send button that now ends that line
-// must be at least 30 x 26 and its drawn rect IS its tap target. The Settings / RPTR editors keep the
-// 18 px line (kOskDraftH); only the chat composer grows, by 8 px upward: the keys below it do not
-// move (the sheet is bottom-anchored and the draft line's floor stays the same).
+// must be at least 30 x 26. The Settings / RPTR editors keep the 18 px line (kOskDraftH); only the
+// chat composer grows, by 8 px upward: the keys below it do not move (the sheet is bottom-anchored
+// and the draft line's floor stays the same).
 constexpr int16_t kOskPad      = 4;
 constexpr int16_t kOskRadius   = 6;
 // EST-400: the message / action sheets round their TOP corners with this and overflow the bottom
 // edge by the same amount. They used the keyboard sheet's radius, so retuning the keyboard would
 // silently change the chat's and the Nodes sheets too. Own constant, same 6 px value.
 constexpr int16_t kSheetRadius = kRadiusLg;
-constexpr int16_t kOskKeyH     = 22;
+constexpr int16_t kOskKeyH     = 26;
 constexpr int16_t kOskKeyGap   = 2;
 constexpr int16_t kOskDraftH   = 18;
 constexpr int16_t kOskDraftGap = 3;
 constexpr int16_t kOskReplyH   = 18;
 // EST-406: the composer's send button, at the right end of the chat draft line. Exactly the ticket's
 // minimum 30 x 26, and the line's height is the button's height, so the button never overhangs it.
+// EST-S517-size: the button is still DRAWN 30 x 26 (its line is the composer's own 26 px), and its
+// TAP rect grows to 30 x 30 (tapRectAround, centred: 2 px above and below, both inside the draft
+// line's own band). The draft's X follows the same rule.
 constexpr int16_t kSendBtnW    = 30;
 constexpr int16_t kSendBtnH    = 26;
 // 2026-11-15 (S508, Filip: "when writing a MSG, there need to be a way to clear the input line, if I
@@ -390,10 +419,13 @@ constexpr int16_t kAccentBubbleW = 26;
 constexpr int16_t kAccentBubbleH = 24;
 constexpr int16_t kAccentBubbleGap = 2;
 
-// The emoji page takes exactly the four key rows' rectangle (94 px), so the sheet height and the
-// message band above it do not move. A group cell is the ticket's 22 px; the Recent strip uses
-// 15 px cells so all 16 fit in one row, with a 13 px glyph centred in each. EST-406: the page has no
-// Send of its own any more, the composer's send button above it is the one door.
+// The emoji page takes exactly the four key rows' rectangle (110 px since S517 enlarged the keys), so
+// the sheet height and the message band above it do not move. A group cell is the ticket's 22 px; the
+// Recent strip uses 15 px cells so all 16 fit in one row, with a 13 px glyph centred in each. EST-406:
+// the page has no Send of its own any more, the composer's send button above it is the one door.
+// EST-S517-size: these dense cells keep their size on purpose: a 30 px cell would overlap its
+// neighbours in a 16-column strip and a grid that must fit the same band. The keys themselves grew
+// (kOskKeyH), and that is the sheet's finger budget.
 constexpr int16_t kEmojiCell      = 22;
 constexpr int16_t kEmojiRecentCell = 15;
 constexpr int16_t kEmojiRailW     = 40;
@@ -404,22 +436,30 @@ constexpr int16_t kEmojiAbcH      = 17;
 
 // The message sheet (a tap on a message, EST-336): a bottom sheet in the mock's style, like the
 // keyboard sheet, over the tab bar. Its two-line header carries sender, channel, age, hops and SNR;
-// the rows below it are kSheetRowH tall and end on a 1 px row line. Seven rows (a channel message
-// once DMs exist) still leave the status bar clear: 2 * 6 + 34 + 7 * 22 = 200 px from the bottom.
+// the rows below it are kSheetRowH tall and end on a 1 px row line.
+// EST-S517-size: the ticket asked for 30 px rows here. Seven rows at 30 would be 256 px in a 240 px
+// screen (2*6 + 34 + 7*30), so the sheet would run off the top with its first rows cut. The largest
+// value that keeps the WHOLE panel above the status bar is 24: 12 + 34 + 7*24 = 214, top edge at
+// 26. That is what this constant is, and it is the one number to change if the sheet's header or
+// padding ever shrink.
 constexpr int16_t kSheetPadX    = 10;
 constexpr int16_t kSheetPadY    = 6;
 constexpr int16_t kSheetHeadH   = 34;
-constexpr int16_t kSheetRowH    = 22;
-// The Nodes long-press sheet has at most eight rows (a client and a repeater both top out there);
-// 20 px keeps the whole panel above the status bar: 12 + 34 + 8 * 20 = 206 px, top edge at 34.
-constexpr int16_t kNodeSheetRowH = 20;
+constexpr int16_t kSheetRowH    = 24;
+// The Nodes long-press sheet has at most eight rows (a client and a repeater both top out there).
+// EST-S517-size: 30 px rows would be 286 px, impossible. The largest value that keeps the whole
+// panel above the status bar is 21: 12 + 34 + 8*21 = 214, top edge at 26.
+constexpr int16_t kNodeSheetRowH = 21;
 // EST-400: the value column of a Nodes sheet row ("SNR 3.2", "on"). The label ellipsises before
 // this much room, and the value is right-aligned a sheet pad in from the row's own edge.
 constexpr int16_t kNodeSheetValueW = 70;
 constexpr int16_t kSheetLine1Cy = 11;   // from the header's top: the sender
 constexpr int16_t kSheetLine2Cy = 25;   // from the header's top: channel, hops, SNR
 constexpr int16_t kSheetGap     = 6;    // a row's label -> its value
-constexpr int16_t kActionRowH   = 24;   // the old action menu used this; other screens still do
+// EST-S517-size: 24 -> 30, the ticket's action row. No screen reads it today (the message and Nodes
+// sheets use their own rows), so the change is free; it stays here as the one value a future action
+// menu should take, instead of a fresh literal.
+constexpr int16_t kActionRowH   = kTapMin;
 constexpr int16_t kMenuHeadH    = 16;
 constexpr int16_t kMenuW        = 180;
 constexpr int16_t kPanelPad     = 6;

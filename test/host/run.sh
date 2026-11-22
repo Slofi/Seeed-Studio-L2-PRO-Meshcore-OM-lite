@@ -101,7 +101,8 @@ BIN70="$(mktemp /tmp/om-lite-est422.XXXXXX)"
 BIN71="$(mktemp /tmp/om-lite-chat-redraw.XXXXXX)"
 BIN72="$(mktemp /tmp/om-lite-s509.XXXXXX)"
 BIN73="$(mktemp /tmp/om-lite-est517.XXXXXX)"
-trap 'rm -f "$BIN" "$BIN2" "$BIN3" "$BIN4" "$BIN5" "$BIN6" "$BIN7" "$BIN8" "$BIN9" "$BIN10" "$BIN11" "$BIN12" "$BIN13" "$BIN14" "$BIN15" "$BIN16" "$BIN17" "$BIN18" "$BIN19" "$BIN20" "$BIN21" "$BIN22" "$BIN23" "$BIN24" "$BIN25" "$BIN26" "$BIN27" "$BIN28" "$BIN29" "$BIN30" "$BIN31" "$BIN32" "$BIN33" "$BIN34" "$BIN35" "$BIN36" "$BIN37" "$BIN38" "$BIN39" "$BIN40" "$BIN41" "$BIN42" "$BIN43" "$BIN44" "$BIN45" "$BIN46" "$BIN47" "$BIN48" "$BIN49" "$BIN50" "$BIN51" "$BIN52" "$BIN53" "$BIN54" "$BIN55" "$BIN56" "$BIN57" "$BIN58" "$BIN59" "$BIN60" "$BIN61" "$BIN62" "$BIN63" "$BIN64" "$BIN65" "$BIN66" "$BIN67" "$BIN68" "$BIN69" "$BIN70" "$BIN71" "$BIN72" "$BIN73"' EXIT
+BIN74="$(mktemp /tmp/om-lite-est517size.XXXXXX)"
+trap 'rm -f "$BIN" "$BIN2" "$BIN3" "$BIN4" "$BIN5" "$BIN6" "$BIN7" "$BIN8" "$BIN9" "$BIN10" "$BIN11" "$BIN12" "$BIN13" "$BIN14" "$BIN15" "$BIN16" "$BIN17" "$BIN18" "$BIN19" "$BIN20" "$BIN21" "$BIN22" "$BIN23" "$BIN24" "$BIN25" "$BIN26" "$BIN27" "$BIN28" "$BIN29" "$BIN30" "$BIN31" "$BIN32" "$BIN33" "$BIN34" "$BIN35" "$BIN36" "$BIN37" "$BIN38" "$BIN39" "$BIN40" "$BIN41" "$BIN42" "$BIN43" "$BIN44" "$BIN45" "$BIN46" "$BIN47" "$BIN48" "$BIN49" "$BIN50" "$BIN51" "$BIN52" "$BIN53" "$BIN54" "$BIN55" "$BIN56" "$BIN57" "$BIN58" "$BIN59" "$BIN60" "$BIN61" "$BIN62" "$BIN63" "$BIN64" "$BIN65" "$BIN66" "$BIN67" "$BIN68" "$BIN69" "$BIN70" "$BIN71" "$BIN72" "$BIN73" "$BIN74"' EXIT
 g++ -std=c++17 -Wall -Wextra -Werror -O2 -I ../../src test_layout.cpp -o "$BIN"
 "$BIN"
 # Migration (EST-340): identity bytes, the 16-byte -> 32-byte channel secret mapping, the
@@ -744,3 +745,15 @@ python3 -B test_s509_wiring.py
 # must FAIL: that is the arm against the current behaviour (a whole tap lost, two taps merged).
 g++ -std=c++17 -Wall -Wextra -Werror -O2 -I ../../src test_est517.cpp -o "$BIN73"
 "$BIN73"
+
+# EST-S517-size: the bigger finger UI (Filip, 2026-11-22: "enlarge the tap space on those"). C++: the
+# agreed sizes are in theme.h, every enlarged target is at least kTapMin in both axes (except where
+# the screen is smaller: the 22 px status bar, the 6 px hidden map sliver, the dense keyboard/emoji
+# grids and the two bottom sheets, whose largest fitting rows are 24 and 21), no two neighbouring
+# targets overlap, every drawn control sits inside its own tap rect, and the fixed screens still fit
+# 320x240: the chat with the keyboard open (with and without the reply bar), the compose row, the
+# Settings pages, both sheets at their largest, the RPTR list/page/picker and the map.
+g++ -std=c++17 -Wall -Wextra -Werror -O2 -I ../../src test_est517_size.cpp \
+  ../../src/ui/chat_layout.cpp ../../src/ui/map_chrome.cpp ../../src/ui/message_sheet.cpp \
+  ../../src/ui/node_menu.cpp ../../src/ui/rptr_layout.cpp ../../src/ui/text_wrap.cpp -o "$BIN74"
+"$BIN74"

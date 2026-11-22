@@ -22,7 +22,9 @@ RptrListLayout rptrListLayoutFor(const Layout& L) {
   RptrListLayout r;
   const int16_t top = L.status.bottom();
   r.head = Rect{0, top, L.width, kRptrHeadH};
-  r.scan = Rect{(int16_t)(L.width - 8 - 58), (int16_t)(top + 4), 58, 18};
+  // EST-S517-size: the Scan chip fills its 30 px header row, so the drawn key IS the finger target
+  // (it was 58 x 18 inside a 26 px row and could not grow without leaving the row).
+  r.scan = Rect{(int16_t)(L.width - 8 - 58), top, 58, kRptrHeadH};
   r.list = Rect{0, (int16_t)(top + kRptrHeadH), L.width,
                 (int16_t)(L.tabbar.y - top - kRptrHeadH)};
   r.empty = r.list;
@@ -68,6 +70,10 @@ RptrPageLayout rptrPageLayoutFor(const Layout& L, bool hasCard, bool hasBanner, 
   RptrPageLayout a;
   const int16_t top = L.status.bottom();
   a.back = Rect{8, (int16_t)(top + 3), kRptrBackW, 20};
+  // EST-S517-size: Back is DRAWN 62 x 20 in the fixed header band; its finger target is kTapMin tall
+  // and centred in that band, so it never reaches into the status bar above or a body row below (the
+  // body starts at top + kRptrPageHeadH + 1, below this target's floor).
+  a.backTap = tapRectAround(a.back, Rect{0, top, L.width, kRptrPageHeadH});
   // EST-363: one band per line of the header. The title used to share its band with the subtitle, so
   // the subtitle was drawn over the bottom half of the title (the 20:08 screenshot).
   a.title = Rect{(int16_t)(a.back.right() + 8), top, (int16_t)(L.width - a.back.right() - 14),
@@ -93,7 +99,9 @@ RptrPageLayout rptrPageLayoutFor(const Layout& L, bool hasCard, bool hasBanner, 
   }
   if (hasBanner) {
     a.banner = Rect{8, contentY, (int16_t)(L.width - 16), kRptrBannerH};
-    a.bannerButton = Rect{(int16_t)(a.banner.right() - 76), (int16_t)(a.banner.y + 2), 70, 18};
+    // EST-S517-size: the banner is kTapMin tall and the key is drawn as tall as it, so the key's
+    // drawn rect IS its 70 x 30 target (18 px was the old key and it had no room to grow inside 22).
+    a.bannerButton = Rect{(int16_t)(a.banner.right() - 76), a.banner.y, 70, kRptrBannerH};
     contentY = (int16_t)(a.banner.bottom() + 2);
   }
   a.rowsY = contentY;
@@ -111,6 +119,10 @@ RptrPageLayout rptrPageLayoutFor(const Layout& L, bool hasCard, bool hasBanner, 
   } else if (console) {
     a.send = Rect{(int16_t)(L.width - 8 - 50), (int16_t)(L.tabbar.y - 36), 50, 28};
     a.input = Rect{8, (int16_t)(L.tabbar.y - 36), (int16_t)(L.width - 16 - 50 - 6), 28};
+    // EST-S517-size: the two console controls are DRAWN 28 px tall; their finger targets are
+    // kTapMin, one pixel further up, still above the tab bar and clear of the body's floor.
+    a.inputTap = tapRectAround(a.input, Rect{0, (int16_t)(a.input.y - 2), L.width, kTapMin});
+    a.sendTap = tapRectAround(a.send, Rect{0, (int16_t)(a.send.y - 2), L.width, kTapMin});
     bodyBottom = (int16_t)(a.input.y - 3);
   }
   a.body = between((int16_t)(top + kRptrPageHeadH + 1), bodyBottom, L);
@@ -146,31 +158,42 @@ RptrRowRects rptrPageRowRects(const RptrPageLayout& a, const rptr::UiRow& row, i
   const int16_t y = (int16_t)(a.rowsY + index * kRptrPageRowH - scroll);
   out.body = Rect{0, y, a.body.w, kRptrPageRowH};
   const int16_t pad = 6;
+  // EST-S517-size: the 36 px row re-centres its two 15 px text lines and its 16 px box; the 24 px
+  // keys sit at (36 - 24) / 2 = 6.
+  const int16_t textTop = (int16_t)(y + (kRptrPageRowH - 30) / 2);
+  const int16_t keyTop = (int16_t)(y + (kRptrPageRowH - kRptrKeyH) / 2);
   const bool keys = row.stepKeys;
   if (keys) {
-    out.keyB = Rect{(int16_t)(a.body.w - pad - kRptrKeyW), (int16_t)(y + 4), kRptrKeyW,
-                    kRptrKeyH};
-    out.keyA = Rect{(int16_t)(out.keyB.x - 2 - kRptrKeyW), (int16_t)(y + 4), kRptrKeyW,
-                    kRptrKeyH};
+    out.keyB = Rect{(int16_t)(a.body.w - pad - kRptrKeyW), keyTop, kRptrKeyW, kRptrKeyH};
+    out.keyA = Rect{(int16_t)(out.keyB.x - 2 - kRptrKeyW), keyTop, kRptrKeyW, kRptrKeyH};
   } else if (row.arrow || row.key[0]) {
-    out.keyA = Rect{(int16_t)(a.body.w - pad - kRptrKeyW), (int16_t)(y + 4), kRptrKeyW,
-                    kRptrKeyH};
+    out.keyA = Rect{(int16_t)(a.body.w - pad - kRptrKeyW), keyTop, kRptrKeyW, kRptrKeyH};
+  }
+  // EST-S517-size: the keys' finger targets are kTapMin square, split at the midpoint between the
+  // two drawn keys (they are 2 px apart), so both grow and neither takes the other's pixels.
+  const Rect rowBand{0, y, a.body.w, kRptrPageRowH};
+  if (keys) {
+    const int16_t mid = (int16_t)((out.keyA.right() + out.keyB.x) / 2);
+    out.keyATap = tapRectAround(out.keyA, rowBand, -32768, mid);
+    out.keyBTap = tapRectAround(out.keyB, rowBand, mid);
+  } else if (row.arrow || row.key[0]) {
+    out.keyATap = tapRectAround(out.keyA, rowBand);
   }
   const int16_t textRight = keys ? out.keyA.x : ((row.arrow || row.key[0]) ? out.keyA.x
                                                                            : (int16_t)(a.body.w - 8));
   const int16_t boxX = 10;
-  out.box = Rect{boxX, (int16_t)(y + 8), 16, 16};
+  out.box = Rect{boxX, (int16_t)(y + (kRptrPageRowH - 16) / 2), 16, 16};
   const bool checkbox = row.act == rptr::Act::RegionToggle || row.act == rptr::Act::Toggle;
   const int16_t textX = checkbox ? (int16_t)(boxX + 22) : 10;
-  out.label = Rect{textX, (int16_t)(y + 1), (int16_t)(textRight - textX - 4), 15};
-  out.value = Rect{textX, (int16_t)(y + 15), (int16_t)(textRight - textX - 4), 15};
+  out.label = Rect{textX, (int16_t)(textTop + 1), (int16_t)(textRight - textX - 4), 15};
+  out.value = Rect{textX, (int16_t)(textTop + 15), (int16_t)(textRight - textX - 4), 15};
   return out;
 }
 
 RptrHitResult rptrPageHitAt(const RptrPageLayout& a, const rptr::ScreenOut& screen, int scroll,
                             int x, int y) {
   RptrHitResult out;
-  if (a.back.contains(x, y)) {
+  if (a.backTap.contains(x, y)) {
     out.kind = RptrHit::Back;
     return out;
   }
@@ -201,11 +224,11 @@ RptrHitResult rptrPageHitAt(const RptrPageLayout& a, const rptr::ScreenOut& scre
     out.kind = RptrHit::BigButton;
     return out;
   }
-  if (!a.input.empty() && a.input.contains(x, y)) {
+  if (!a.inputTap.empty() && a.inputTap.contains(x, y)) {
     out.kind = RptrHit::Input;
     return out;
   }
-  if (!a.send.empty() && a.send.contains(x, y)) {
+  if (!a.sendTap.empty() && a.sendTap.contains(x, y)) {
     out.kind = RptrHit::Send;
     return out;
   }
@@ -216,11 +239,11 @@ RptrHitResult rptrPageHitAt(const RptrPageLayout& a, const rptr::ScreenOut& scre
     const Rect visible = r.body.intersect(a.body);
     if (visible.empty() || !visible.contains(x, y)) continue;
     out.row = i;
-    if (row.stepKeys && r.keyA.contains(x, y)) {
+    if (row.stepKeys && r.keyATap.contains(x, y)) {
       out.kind = RptrHit::RowMinus;
-    } else if (row.stepKeys && r.keyB.contains(x, y)) {
+    } else if (row.stepKeys && r.keyBTap.contains(x, y)) {
       out.kind = RptrHit::RowPlus;
-    } else if ((row.arrow || row.key[0]) && r.keyA.contains(x, y)) {
+    } else if ((row.arrow || row.key[0]) && r.keyATap.contains(x, y)) {
       out.kind = RptrHit::RowKey;
     } else {
       out.kind = RptrHit::RowBody;
@@ -243,16 +266,25 @@ RptrMapPickLayout rptrMapPickLayoutFor(const Layout& L, bool apply) {
   m.map = Rect{0, kMapCanvasTop, kMapCanvasW, kMapCanvasH};
   const int16_t top = L.status.bottom();
   m.back = Rect{8, (int16_t)(top + 3), kRptrBackW, 20};
+  m.backTap = tapRectAround(m.back, Rect{0, top, L.width, kRptrPageHeadH});
   // EST-394 (Claude's EST-393 preview check): the zoom label sat on the back key's own line, hard
   // against its right edge, so the wide "Cancel" of the Settings picker left it cramped. It now sits
   // UNDER the key, left-aligned to it, with a 6 px gap: no label width can reach the button.
   m.hint = Rect{8, (int16_t)(m.back.y + m.back.h + 6), 60, 14};
+  // EST-S517-size: the 24 x 24 zoom keys keep their size but get 30 x 30 targets. The second key moves
+  // from top + 58 to top + 62 so the two centred targets (48..78 and 80..110) never overlap.
   m.zoomIn = Rect{(int16_t)(L.width - 8 - 24), (int16_t)(top + 30), 24, 24};
-  m.zoomOut = Rect{(int16_t)(L.width - 8 - 24), (int16_t)(top + 58), 24, 24};
+  m.zoomOut = Rect{(int16_t)(L.width - 8 - 24), (int16_t)(top + 62), 24, 24};
+  m.zoomInTap = tapRectAround(m.zoomIn, m.map);
+  m.zoomOutTap = tapRectAround(m.zoomOut, m.map);
   m.panel = Rect{0, (int16_t)(L.height - kRptrPickPanelH), L.width, kRptrPickPanelH};
   m.coords = Rect{8, (int16_t)(m.panel.y + 3), (int16_t)(L.width - 16), 18};
   m.useGps = Rect{8, (int16_t)(m.panel.y + 20), 154, 20};
   if (apply) m.apply = Rect{(int16_t)(L.width - 8 - 150), (int16_t)(m.panel.y + 20), 150, 20};
+  // EST-S517-size: both keys are DRAWN 20 px tall and get a kTapMin target, moved up inside the
+  // panel's own band (the screen floor leaves no room below them). They meet exactly at x 162.
+  m.useGpsTap = tapRectAround(m.useGps, m.panel);
+  if (apply) m.applyTap = tapRectAround(m.apply, m.panel);
   m.cross = mapCentreCrossAt(kMapCentreX, kMapCentreY);
   // EST-400: the empty state's own band. It used to be a literal {8, 60, 304, 100} in map_pick.cpp,
   // i.e. the L2's width and centre baked into a file both devices' pickers draw. Now it is inside the
@@ -264,11 +296,11 @@ RptrMapPickLayout rptrMapPickLayoutFor(const Layout& L, bool apply) {
 }
 
 RptrMapPickHit rptrMapPickHitAt(const RptrMapPickLayout& m, int x, int y) {
-  if (m.back.contains(x, y)) return RptrMapPickHit::Back;
-  if (m.zoomIn.contains(x, y)) return RptrMapPickHit::ZoomIn;
-  if (m.zoomOut.contains(x, y)) return RptrMapPickHit::ZoomOut;
-  if (m.useGps.contains(x, y)) return RptrMapPickHit::UseGps;
-  if (!m.apply.empty() && m.apply.contains(x, y)) return RptrMapPickHit::Apply;
+  if (m.backTap.contains(x, y)) return RptrMapPickHit::Back;
+  if (m.zoomInTap.contains(x, y)) return RptrMapPickHit::ZoomIn;
+  if (m.zoomOutTap.contains(x, y)) return RptrMapPickHit::ZoomOut;
+  if (m.useGpsTap.contains(x, y)) return RptrMapPickHit::UseGps;
+  if (!m.applyTap.empty() && m.applyTap.contains(x, y)) return RptrMapPickHit::Apply;
   if (m.map.contains(x, y)) return RptrMapPickHit::Map;
   return RptrMapPickHit::None;
 }
@@ -286,12 +318,15 @@ RptrModalLayout rptrModalLayoutFor(const Layout& L, const char* verb) {
   const int16_t bh = 26;
   m.cancel = Rect{(int16_t)(m.box.x + 14), (int16_t)(m.box.bottom() - bh - 10), bw, bh};
   m.confirm = Rect{(int16_t)(m.box.right() - 14 - bw), (int16_t)(m.box.bottom() - bh - 10), bw, bh};
+  // EST-S517-size: the 26 px pop-up keys get kTapMin targets, centred and still inside the box.
+  m.cancelTap = tapRectAround(m.cancel, m.box);
+  m.confirmTap = tapRectAround(m.confirm, m.box);
   return m;
 }
 
 RptrModalHit rptrModalHitAt(const RptrModalLayout& m, int x, int y) {
-  if (m.cancel.contains(x, y)) return RptrModalHit::Cancel;
-  if (m.confirm.contains(x, y)) return RptrModalHit::Confirm;
+  if (m.cancelTap.contains(x, y)) return RptrModalHit::Cancel;
+  if (m.confirmTap.contains(x, y)) return RptrModalHit::Confirm;
   // A tap outside the box cancels the confirmation and spends the gesture (Filip's rule).
   return RptrModalHit::Outside;
 }

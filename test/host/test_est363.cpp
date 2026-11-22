@@ -341,7 +341,11 @@ static void testLayoutDefects() {
   CHECK(a.visibleRows == (a.body.bottom() - a.rowsY) / om::ui::kRptrPageRowH);
   CHECK(a.body.bottom() <= a.big.y);
   CHECK(a.big.bottom() <= L.tabbar.y);
-  CHECK(a.visibleRows >= 3);                       // regions, clock, signal all visible, no scrolling
+  // EST-S517-size: 36 px rows and a 30 px banner leave TWO whole rows on this logged-out shape
+  // (it was three rows of 30); after login the 44 px card drops it to one. Nothing is lost: the page
+  // is one scrolling column, proved below.
+  CHECK(a.visibleRows == 2);
+  CHECK(rptrPageMaxScroll(a, s.count) > 0);
   CHECK(s.count >= 3);
   for (int i = 0; i < a.visibleRows && i < s.count; ++i) {
     const om::ui::RptrRowRects r = om::ui::rptrPageRowRects(a, s.rows[i], i, 0);
@@ -349,10 +353,15 @@ static void testLayoutDefects() {
     CHECK(r.body.bottom() <= a.body.bottom());     // a row never runs into the button
     CHECK(r.value.bottom() <= a.body.bottom());    // ...and neither does its value line
   }
-  // The third fact is the Signal row: its value box is fully inside the row area.
-  const om::ui::RptrRowRects sig = om::ui::rptrPageRowRects(a, s.rows[2], 2, 0);
+  // The third fact is the Signal row: below the fold at scroll 0, and its value box is fully inside
+  // the row area once the page is scrolled to that row (EST-S517-size: the shorter page scrolls).
+  const int sigScroll = rptrPageMaxScroll(a, s.count);
+  const om::ui::RptrRowRects sig = om::ui::rptrPageRowRects(a, s.rows[2], 2, sigScroll);
   CHECK(sig.value.bottom() <= a.body.bottom());
+  CHECK(sig.value.y >= a.body.y);
   CHECK(sig.value.y < a.big.y);
+  const om::ui::RptrRowRects sigTop = om::ui::rptrPageRowRects(a, s.rows[2], 2, 0);
+  CHECK(sigTop.value.bottom() > a.body.bottom());   // at scroll 0 it is cut, not drawn over the key
 
   // --- the same rule on every page shape: Apply, big button and console
   const om::ui::RptrPageLayout apply = om::ui::rptrPageLayoutFor(L, false, true, true, false, false);

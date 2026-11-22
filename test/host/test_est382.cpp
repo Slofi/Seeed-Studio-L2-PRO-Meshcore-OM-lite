@@ -142,10 +142,11 @@ static void testAdvertGeometry() {
   const Layout& L = l2();
   const ChatAdvertLayout a = chatAdvertLayoutFor(L);
   // The ticket asked for at least 30 x 26 and the DRAWN rect is the tap target. 2026-11-15 (S508,
-  // Filip: "make the Advert button slimer in hight, so it fits better"): the key is 62 x 20, below
-  // that old minimum on purpose, and it is the header's whole height so nothing overhangs it.
-  CHECK(a.button.w >= 30);
-  CHECK(a.button.h == 20);
+  // Filip: "make the Advert button slimer in hight, so it fits better"): the key was 62 x 20.
+  // EST-S517-size: it is kTapMin tall again (the chat header grew with it), so the drawn key is a
+  // finger target and the pressed plate can never sit above or below it.
+  CHECK(a.button.w >= kTapMin);
+  CHECK(a.button.h == kTapMin && a.button.h == 30);
   CHECK(a.button.h == kAdvertH);
   CHECK(a.button.h == kChatHeadH);
   CHECK(a.button.right() == L.content.right() - kHeadPadX);

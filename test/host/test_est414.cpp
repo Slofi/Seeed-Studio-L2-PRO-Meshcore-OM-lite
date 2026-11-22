@@ -31,8 +31,9 @@ static int g_fail = 0;
 // --- 1. the scroll indicator -----------------------------------------------------------------------
 static void testIndicatorFits() {
   const Rect vp{0, 44, 320, 171};
-  // Five 30 px rows are 150 px in a 171 px body: nothing to scroll, so nothing is drawn.
-  ScrollIndicator s = scrollIndicatorFor(vp, 5 * kRowH, vp.h, 0, 0, false);
+  // EST-S517-size: four 36 px rows are 144 px in a 171 px body: nothing to scroll, so nothing is
+  // drawn (five rows would be 180 px and would scroll).
+  ScrollIndicator s = scrollIndicatorFor(vp, 4 * kRowH, vp.h, 0, 0, false);
   CHECK(!s.visible);
   CHECK(s.track.empty());
   CHECK(s.thumb.empty());

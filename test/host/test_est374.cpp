@@ -116,9 +116,10 @@ static void testChip() {
   CHECK(c.zoomLabel.y + c.zoomLabel.h / 2 <= c.chip.y + c.chip.h / 2 + 1);
   CHECK(kMapCrossInk == rgb565(0x202020));   // the ink the label is drawn in (screen_map.cpp)
 
-  // The target: at least 30 x 26, flush right with the chip, above the top tab and never on it.
-  CHECK(kMapChipTapW >= 30 && kMapChipTapH >= 26);
-  CHECK(c.chipTap.w == 30 && c.chipTap.h == 26);
+  // The target: kTapMin square (EST-S517-size made the 26 px height 30), flush right with the chip,
+  // above the top tab and never on it.
+  CHECK(kMapChipTapW >= kTapMin && kMapChipTapH >= kTapMin);
+  CHECK(c.chipTap.w == 30 && c.chipTap.h == 30);
   CHECK(c.chipTap.right() == c.chip.right());
   CHECK(c.chipTap.y == c.chip.y);
   CHECK(c.chipTap.contains(c.chip.x, c.chip.y));
@@ -148,12 +149,12 @@ static void testTuckedBar() {
   const MapChrome shown = mapChromeFor(L, false, false);
   const MapChrome hidden = mapChromeFor(L, false, true);
 
-  // Shown: the bar is the real 25 px page bar and its four zones are exactly as before.
-  CHECK(L.tabbar.y == 215 && L.tabbar.h == 25);
+  // Shown: the bar is the real 30 px page bar (EST-S517-size) and its four zones are exactly as before.
+  CHECK(L.tabbar.y == 210 && L.tabbar.h == 30);
   CHECK(shown.zoomOut.bottom() == L.tabbar.y);
   for (int i = 0; i < kTabCount; ++i) {
     const Rect r = L.tab((Tab)i);
-    CHECK(r.y == L.tabbar.y && r.h == 25);
+    CHECK(r.y == L.tabbar.y && r.h == 30);
     CHECK(L.tabAt(r.x + r.w / 2, r.y + r.h / 2) == i);
   }
 
@@ -261,19 +262,21 @@ static void testGhostZooms() {
   CHECK(hidden.zoomInShown.y + hidden.zoomInShown.h / 2 ==
         shown.zoomIn.y + shown.zoomIn.h / 2);
 
-  // Active only while hidden: the glyph's centre zooms, and 2 px left of the zone is a map tap.
+  // Active only while hidden: the glyph's centre zooms, and one pixel left of its kTapMin target is
+  // a map tap (EST-S517-size widened the ghost zone from 25 to 30 px).
   CHECK(mapHitAt(hidden, nullptr, 0, hidden.zoomInShown.x + 12,
                  hidden.zoomInShown.y + 15).kind == MapHitKind::ZoomIn);
   CHECK(mapHitAt(hidden, nullptr, 0, hidden.zoomOutShown.x + 12,
                  hidden.zoomOutShown.y + 15).kind == MapHitKind::ZoomOut);
-  CHECK(mapHitAt(hidden, nullptr, 0, hidden.zoomInShown.x - 2,
+  CHECK(hidden.zoomInShownTap.w == kTapMin && hidden.zoomOutShownTap.w == kTapMin);
+  CHECK(mapHitAt(hidden, nullptr, 0, hidden.zoomInShownTap.x - 1,
                  hidden.zoomInShown.y + 15).kind == MapHitKind::Map);
-  CHECK(mapHitAt(hidden, nullptr, 0, hidden.zoomOutShown.x - 2,
+  CHECK(mapHitAt(hidden, nullptr, 0, hidden.zoomOutShownTap.x - 1,
                  hidden.zoomOutShown.y + 15).kind == MapHitKind::Map);
   // Shown, the same pixels are the tab itself (no ghost zone exists then).
   CHECK(mapHitAt(shown, nullptr, 0, shown.zoomInShown.x + 12,
                  shown.zoomInShown.y + 15).kind == MapHitKind::ZoomIn);
-  CHECK(mapHitAt(shown, nullptr, 0, shown.zoomInShown.x - 2,
+  CHECK(mapHitAt(shown, nullptr, 0, shown.zoomInTap.x - 1,
                  shown.zoomInShown.y + 15).kind == MapHitKind::Map);
   // EST-375: the rounded-left 6 px sliver starts 7 px to the right of the ghost glyph centres, so
   // neither ghost + nor - is covered by a sliver, and a tap on the centre still zooms.
@@ -317,12 +320,12 @@ static void testGhostZooms() {
 
 // --- G. the slide ---------------------------------------------------------------------------------
 static void testSlide() {
-  // EST-375: the tab rides 19 px (25 -> 6) and the bar drops 22 px (25 -> 3), so the slide now carries
-  // two offsets. The tab's travel must land on the steady hidden rectangle exactly.
+  // EST-375: the tab rides 19 px (25 -> 6) and the bar drops 27 px (30 -> 3, EST-S517-size), so the
+  // slide now carries two offsets. The tab's travel must land on the steady hidden rectangle exactly.
   CHECK(kMapTabSlideDx == kMapTabW - kMapTabSliverW);
   CHECK(kMapTabSlideDx == 19);
   CHECK(kMapBarSlideDy == kTabH - kMapBarStripH);
-  CHECK(kMapBarSlideDy == 22);
+  CHECK(kMapBarSlideDy == 27);
   CHECK(kMapTabSlideDx != kMapBarSlideDy);   // no longer one number (EST-375)
   // The last slide frame (shown tab shifted by the whole travel) and the steady hidden frame are the
   // same tab at x 314: same x, same width, same rows.
@@ -347,7 +350,7 @@ static void testSlide() {
   }
 
   // 4 frames: 3 interpolated steps plus the steady one. The tab's 19 px goes 4, 9 and 14; the bar's
-  // 22 px goes 5, 11 and 16.
+  // 27 px goes 6, 13 and 20.
   CHECK(kMapSlideSteps >= 4 && kMapSlideSteps <= 5);
   int prevTab = 0;
   int prevBar = 0;
@@ -363,8 +366,8 @@ static void testSlide() {
   }
   CHECK(kMapTabSlideDx * 1 / 4 == 4 && kMapTabSlideDx * 2 / 4 == 9 &&
         kMapTabSlideDx * 3 / 4 == 14);
-  CHECK(kMapBarSlideDy * 1 / 4 == 5 && kMapBarSlideDy * 2 / 4 == 11 &&
-        kMapBarSlideDy * 3 / 4 == 16);
+  CHECK(kMapBarSlideDy * 1 / 4 == 6 && kMapBarSlideDy * 2 / 4 == 13 &&
+        kMapBarSlideDy * 3 / 4 == 20);
 
   // The cost estimate from EST-371's measured numbers: a cached-canvas repush (19.8 ms) plus one
   // panel push (11.5 ms) is 31.3 ms per frame, under the ticket's ~35 ms limit for an animated
@@ -389,7 +392,7 @@ int main() {
     printf("est374: %d failure(s)\n", g_fail);
     return 1;
   }
-  printf("est374: full canvas centre (160,133) in both states, 22 px chip + 30x26 target, "
+  printf("est374: full canvas centre (160,133) in both states, 22 px chip + 30x30 target, "
          "3 px tucked strip with no taps, ghost zooms on the shown rects, unread dot, 6 px rounded "
          "slivers at 314, 19 px tab slide ending on them, ok\n");
   return 0;

@@ -157,7 +157,9 @@ static void testRptrPageScrolled() {
     int hx = 0, hy = 0;
     centre(a.back, &hx, &hy);
     const PressTarget bt2 = pressTargetForRptrPage(a, rptr::ScreenOut{}, scroll, hx, hy);
-    check(bt2.valid() && sameRect(bt2.rect, a.back), "rptr page: Back stays put while the column scrolls");
+    // EST-S517-size: the plate is Back's 30 px finger target; it still does not move with the column.
+    check(bt2.valid() && sameRect(bt2.rect, a.backTap),
+          "rptr page: Back stays put while the column scrolls");
   }
 
   // The scroll-0 case is what the old code painted: it is the rect the plate must NOT use once the

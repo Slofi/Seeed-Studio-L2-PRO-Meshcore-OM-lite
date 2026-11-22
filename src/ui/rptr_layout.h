@@ -17,9 +17,12 @@
 namespace om {
 namespace ui {
 
-constexpr int16_t kRptrHeadH = 26;      // list header under the status bar
+// EST-S517-size: the list header is kTapMin and the Scan chip fills it, because the chip is a finger
+// target (it was a 58 x 18 pill in a 26 px row). The list rows were already 36; the PAGE rows grow
+// from 30 to the same 36, so a row can be tapped like a list row. Both lists simply show fewer rows.
+constexpr int16_t kRptrHeadH = kTapMin;   // list header under the status bar
 constexpr int16_t kRptrRowH = 36;       // list row: name + one mono line
-constexpr int16_t kRptrPageRowH = 30;   // a page row: label + value (or one line)
+constexpr int16_t kRptrPageRowH = kRowH;   // a page row: label + value (or one line)
 constexpr int16_t kRptrBackW = 62;
 constexpr int16_t kRptrCardH = 44;      // the status card (2 columns x 3 rows)
 constexpr int16_t kRptrCardRowH = 14;
@@ -42,9 +45,13 @@ constexpr int16_t kRptrCardGutter = 42;    // reserved at the card's right: the 
 constexpr int16_t kRptrPageHeadH = 32;  // title 18 + subtitle 14
 constexpr int16_t kRptrTitleH = 18;
 constexpr int16_t kRptrSubH = 14;
-constexpr int16_t kRptrBannerH = 22;    // one 11 px line and its padding (a short sentence)
-constexpr int16_t kRptrApplyH = 30;
-constexpr int16_t kRptrBigH = 34;
+// EST-S517-size: 30, so the banner's Set clock key is a finger target drawn inside its own band
+// (it was a 70 x 18 button that could only have grown into the card above or the first row below).
+constexpr int16_t kRptrBannerH = kTapMin;   // one 11 px line and its padding (a short sentence)
+constexpr int16_t kRptrApplyH = kTapMin;
+// EST-S517-size: 34 -> 30, still a finger key and the SAME height as Apply, which gives the whole
+// status page back 4 px for its first row (the card and the banner take the rest; see the test).
+constexpr int16_t kRptrBigH = kTapMin;
 constexpr int16_t kRptrApplyGap = 3;    // between the last row and the Apply button
 constexpr int16_t kRptrBigGap = 4;      // between the last row and the big Log in button
 constexpr int16_t kRptrKeyW = 26;       // a row's small key
@@ -84,6 +91,7 @@ constexpr int rptrListMaxScroll(const RptrListLayout& r, int count) {
 
 struct RptrPageLayout {
   Rect back;
+  Rect backTap;        // EST-S517-size: the 62 x 20 drawn Back key's 30 px finger target
   Rect title;
   Rect sub;
   // EST-366 (rule 2): the page is ONE scrolling column. `body` is the viewport; the card, the banner
@@ -95,13 +103,15 @@ struct RptrPageLayout {
   Rect refreshTap;     // the finger target: kRptrRefreshTap square around the icon
   int16_t cardColW = 0;   // the width of ONE value column: the gutter is not part of it
   Rect banner;         // empty when there is no line to say
-  Rect bannerButton;   // "Set clock" inside the banner
+  Rect bannerButton;   // "Set clock" inside the banner (drawn as tall as the banner since S517)
   Rect body;           // the scrolling viewport (clip rect)
   int16_t rowsY = 0;   // where row 0 starts, below the card and the banner (at scroll 0)
   Rect apply;          // the one Apply button (empty when the page has none)
   Rect big;            // the one big "Log in" button (empty otherwise)
   Rect input;          // console: the free command line
+  Rect inputTap;       // EST-S517-size: the 28 px line's 30 px finger target
   Rect send;           // console: Send
+  Rect sendTap;
   int visibleRows = 0;
   int contentTop() const { return body.y; }
 };
@@ -139,6 +149,10 @@ struct RptrRowRects {
   Rect value;
   Rect keyA;   // "-" (stepKeys) or the one key
   Rect keyB;   // "+"
+  // EST-S517-size: the DRAWN keys are 26 x 24; these are their kTapMin finger targets, split at the
+  // midpoint between the two keys so a pair can both grow and still never overlap.
+  Rect keyATap;
+  Rect keyBTap;
   Rect box;    // the checkbox (0 when the row has none)
 };
 
@@ -169,7 +183,9 @@ struct RptrModalLayout {
   Rect box;
   Rect text;
   Rect cancel;
+  Rect cancelTap;   // EST-S517-size: the 26 px key's 30 px finger target
   Rect confirm;
+  Rect confirmTap;
 };
 
 RptrModalLayout rptrModalLayoutFor(const Layout& L, const char* verb);
@@ -185,13 +201,18 @@ RptrModalHit rptrModalHitAt(const RptrModalLayout& m, int x, int y);
 struct RptrMapPickLayout {
   Rect map;        // the tile area (map.cpp's 320x214 view)
   Rect back;       // "< back" over the map, under the status bar
+  Rect backTap;    // EST-S517-size: the 62 x 20 drawn key's 30 px finger target
   Rect hint;       // EST-394: the zoom label ("z15"), UNDER the back key, clear of its box
   Rect zoomIn;
   Rect zoomOut;
+  Rect zoomInTap;  // EST-S517-size: the 24 x 24 keys' 30 x 30 finger targets
+  Rect zoomOutTap;
   Rect panel;      // EST-393: the coordinate banner, 42 px, FLUSH with the screen floor
   Rect coords;     // the two coordinate lines' box
   Rect useGps;     // "Use my GPS position"
+  Rect useGpsTap;  // EST-S517-size: the 20 px keys' 30 px finger targets
   Rect apply;      // empty when there is nothing to apply
+  Rect applyTap;
   Rect cross;      // EST-393: the Map's OWN 7x7 centre cross box (ui/map_chrome.h)
   Rect empty;      // EST-400: the "Map pack not open." band inside `map`, kMapMargin in from its sides
 };

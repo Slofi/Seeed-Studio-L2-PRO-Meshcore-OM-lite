@@ -74,15 +74,14 @@ constexpr int16_t kMapZoomLabelGap = 2;  // chip -> label, chip target -> top ta
 // the status bar's bottom row. Inside it a chevron in kInk points right (">", the bars are out) or
 // left ("<", they are tucked).
 //
-// The tap target is 30 x 26 px and must never overlap the top tab's zone. The 22 px status bar above
-// and the target's own 26 px height leave the top tab starting at 50 (the 2 px gap under the target),
-// so five equal tabs in the 219 px band are 32 px each (S508; it was 31 with the 26 px bar). The
-// ticket's 26 px minimum still costs the band a pixel or two against the top tab, and it is the only number this ticket takes
-// away from EST-373.
+// The tap target is kTapMin x kTapMin and must never overlap the top tab's zone. The 22 px status bar
+// above and the target's own 30 px height leave the top tab starting at 54 (the 2 px gap under the
+// target), so five equal tabs in the 156 px band are 30 px each (S508 wrote 26 px, EST-S517-size makes
+// it square: the chip is the hide/show control and 26 px tall was under the finger minimum).
 constexpr int16_t kMapChipSize = 22;
 constexpr int16_t kMapChipGap = kMapZoomLabelGap;
-constexpr int16_t kMapChipTapW = 30;
-constexpr int16_t kMapChipTapH = 26;
+constexpr int16_t kMapChipTapW = kTapMin;
+constexpr int16_t kMapChipTapH = kTapMin;
 constexpr int16_t kMapChevronW = 4;         // the chevron's box inside the chip
 constexpr int16_t kMapChevronH = 7;
 constexpr int16_t kMapChevronStroke = 2;    // 2 px: the ticket's "1.5-2 px"
@@ -164,7 +163,7 @@ struct MapChrome {
   Rect status;      // the status bar sits over the map and is never a map tap
   Rect view;        // 0,22,320,218: the full canvas, the tiles' area and the touch area that pans
   Rect chip;        // EST-374: the 22x22 hide/show chip, flush with the tabs' right edge
-  Rect chipTap;     // EST-374: its 30x26 target (above the top tab, never on it)
+  Rect chipTap;     // EST-374: its 30x30 target (above the top tab, never on it)
   Rect chevron;     // EST-374: the chevron's box inside the chip
   Rect zoomLabel;   // EST-372: plain "z13", immediately left of the chip
   Rect zoomIn;      // the tab rectangles THIS state draws: 25 px shown, 6 px (a sliver) hidden
@@ -174,6 +173,17 @@ struct MapChrome {
   Rect names;       // EST-370: the Names toggle, the top tab of the right column
   Rect zoomInShown;   // EST-374: the SHOWN-state zoom tabs; while hidden they are the ghost + / -
   Rect zoomOutShown;  // tap zones (same rect, only the colours change)
+  // EST-S517-size: the drawn tabs are 25 px wide (their widest icon plus 4 px each side); these are
+  // the finger targets the hit test uses, extended LEFT to kTapMin because the right edge is the
+  // screen edge. While hidden the 6 px sliver stays 6 px on purpose: a 30 px target there would sit
+  // over the ghost + / - boxes and hidden zooming would be dead. The ghost zones keep 30 px.
+  Rect zoomInTap;
+  Rect zoomOutTap;
+  Rect lockTap;
+  Rect tracesTap;
+  Rect namesTap;
+  Rect zoomInShownTap;
+  Rect zoomOutShownTap;
   Rect barStrip;    // EST-374: the tucked bottom bar's 3 px strip at the screen floor
   Rect callout;     // the tapped marker's panel; empty when nothing is selected
   int16_t creditBottom = 0;   // the lowest row the attribution may use (the bar, or the strip)

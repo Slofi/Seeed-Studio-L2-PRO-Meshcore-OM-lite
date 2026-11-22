@@ -144,10 +144,11 @@ static void testChrome() {
   int x = 0, y = 0;
   centre(L.gear(), &x, &y);
   const PressTarget g = pressTargetForChrome(L, x, y);
-  check(g.valid() && sameRect(g.rect, L.gear()), "chrome: the gear is its own rect");
+  check(g.valid() && sameRect(g.rect, L.gearTap()), "chrome: the gear's target is its own rect");
   centre(L.radioFault(), &x, &y);
   const PressTarget f = pressTargetForChrome(L, x, y);
-  check(f.valid() && sameRect(f.rect, L.radioFault()), "chrome: the fault mark is its own rect");
+  check(f.valid() && sameRect(f.rect, L.radioFaultTap()),
+        "chrome: the fault mark's target is its own rect");
   // The status bar between the keys and the content are not targets.
   check(!pressTargetForChrome(L, kStatusPadX + 2, L.status.y + 2).valid(),
         "chrome: an inert status-bar cell is no target");
@@ -320,10 +321,16 @@ static void testSettings() {
   const Rect full = settingsRowRect(L, g_rows, 8, 2, 0);
   const Rect minus = settingsStepMinusRect(full);
   const Rect plus = settingsStepPlusRect(full);
+  const Rect minusTap = settingsStepMinusTapRect(full);
+  const Rect plusTap = settingsStepPlusTapRect(full);
   const PressTarget pm = pressTargetForSettings(L, g_rows, 8, 0, minus.x + 2, minus.y + 2);
-  check(pm.valid() && sameRect(pm.rect, minus), "settings: the stepper's minus key");
+  check(pm.valid() && sameRect(pm.rect, minusTap), "settings: the stepper's minus target");
   const PressTarget pp = pressTargetForSettings(L, g_rows, 8, 0, plus.x + 2, plus.y + 2);
-  check(pp.valid() && sameRect(pp.rect, plus), "settings: the stepper's plus key");
+  check(pp.valid() && sameRect(pp.rect, plusTap), "settings: the stepper's plus target");
+  check(minusTap.w >= kTapMin && minusTap.h >= kTapMin && plusTap.w >= kTapMin &&
+            plusTap.h >= kTapMin,
+        "settings: both step keys are finger targets");
+  check(!minusTap.overlaps(plusTap), "settings: the two step targets never overlap");
   const Rect value = settingsStepValueRect(full);
   const PressTarget pv = pressTargetForSettings(L, g_rows, 8, 0, value.x + 4, value.y + 4);
   check(pv.valid() && pv.kind == PressKind::Row && sameRect(pv.rect, stepRow),
@@ -341,10 +348,11 @@ static void testSettings() {
   int x = 0, y = 0;
   centre(L.backButton, &x, &y);
   const PressTarget b = pressTargetForSettings(L, g_rows, 8, 0, x, y);
-  check(b.valid() && sameRect(b.rect, L.backButton), "settings: Back is its own rect");
+  check(b.valid() && sameRect(b.rect, L.backTap), "settings: Back's target is its own rect");
   centre(L.titleAction, &x, &y);
   const PressTarget a = pressTargetForSettings(L, g_rows, 8, 0, x, y);
-  check(a.valid() && sameRect(a.rect, L.titleAction), "settings: the title action is its own rect");
+  check(a.valid() && sameRect(a.rect, L.titleActionTap),
+        "settings: the title action's target is its own rect");
 
   // The scroll moves the rows and the pressed rect follows them.
   const int scroll = 20;
@@ -353,7 +361,9 @@ static void testSettings() {
   check(t.valid() && sameRect(t.rect, vis), "settings: the pressed rect follows the scroll");
   // A sub-page has no tab row, so the same pixel is no longer a tab.
   const SettingsLayout sub = settingsLayoutFor(kScreenW, kScreenH, true, false, false);
-  check(!pressTargetForSettings(sub, g_rows, 8, 0, 40, kStatusH + 1).valid(),
+  // EST-S517-size: x 200 is clear of Back (whose 50 px target starts at 6); the title row there is
+  // not a tab on a sub-page.
+  check(!pressTargetForSettings(sub, g_rows, 8, 0, 200, kStatusH + 1).valid(),
         "settings: a sub-page has no tab row");
 }
 
@@ -391,7 +401,15 @@ static void testMap() {
       check(t.valid(), "map: a tab answers");
       if (!hidden) {
         check(t.kind == PressKind::Tab, "map: the tab's kind");
-        check(sameRect(t.rect, tabs[i].rect), "map: the pressed rect IS the tab rect");
+        // EST-S517-size: the pressed plate is the kTapMin finger target, not the 25 px drawing.
+        const Rect tapRect = i == 0 ? c.zoomOutTap
+                                    : (i == 1 ? c.zoomInTap
+                                              : (i == 2 ? c.lockTap
+                                                        : (i == 3 ? c.tracesTap : c.namesTap)));
+        check(sameRect(t.rect, tapRect), "map: the pressed rect IS the tab's finger target");
+        check(tapRect.contains(tabs[i].rect.x, tabs[i].rect.y) &&
+                  tapRect.contains(tabs[i].rect.right() - 1, tabs[i].rect.bottom() - 1),
+              "map: the target contains the drawn tab");
       } else {
         // Hidden, a tab's pixels are the hide/show sliver: the chip brings the bars back.
         check(sameRect(t.rect, c.chipTap), "map: hidden, the sliver is the chip's target");
@@ -406,7 +424,8 @@ static void testMap() {
       centre(c.zoomInShown, &x, &y);
       if (!c.chipTap.contains(x, y) && !Rect{c.zoomIn.x, c.zoomIn.y, c.zoomIn.w, c.zoomIn.h}.contains(x, y)) {
         const PressTarget z = pressTargetForMap(c, nullptr, 0, x, y);
-        check(z.valid() && sameRect(z.rect, c.zoomInShown), "map: the hidden zoom ghost's zone");
+        check(z.valid() && sameRect(z.rect, c.zoomInShownTap),
+              "map: the hidden zoom ghost's finger target");
       }
     }
     // The canvas pans: it is no target.
@@ -462,7 +481,7 @@ static void testRptr() {
   const RptrPageLayout a = rptrPageLayoutFor(L, false, false, true, false, false);
   centre(a.back, &x, &y);
   const PressTarget back = pressTargetForRptrPage(a, screen, 0, x, y);
-  check(back.valid() && sameRect(back.rect, a.back), "rptr: Back is its own rect");
+  check(back.valid() && sameRect(back.rect, a.backTap), "rptr: Back's target is its own rect");
   centre(a.apply, &x, &y);
   const PressTarget ap = pressTargetForRptrPage(a, screen, 0, x, y);
   check(ap.valid() && sameRect(ap.rect, a.apply), "rptr: Apply is its own rect");
@@ -475,16 +494,18 @@ static void testRptr() {
   const PressTarget rb = pressTargetForRptrPage(a, screen, 0, rr.body.x + 4, rr.body.y + 4);
   check(rb.valid() && rb.kind == PressKind::Row, "rptr: a page row's body answers");
   const PressTarget rk = pressTargetForRptrPage(a, screen, 0, rr.keyA.x + 2, rr.keyA.y + 2);
-  check(rk.valid() && sameRect(rk.rect, rr.keyA), "rptr: the row's key is its own rect");
+  check(rk.valid() && sameRect(rk.rect, rr.keyATap), "rptr: the row's key target is its own rect");
 
   // The map picker's keys; the map itself is no target.
   const RptrMapPickLayout m = rptrMapPickLayoutFor(L, true);
   centre(m.useGps, &x, &y);
   const PressTarget gps = pressTargetForRptrMapPick(m, x, y);
-  check(gps.valid() && sameRect(gps.rect, m.useGps), "rptr picker: Use my GPS is its own rect");
+  check(gps.valid() && sameRect(gps.rect, m.useGpsTap),
+        "rptr picker: Use my GPS target is its own rect");
   centre(m.apply, &x, &y);
   const PressTarget app = pressTargetForRptrMapPick(m, x, y);
-  check(app.valid() && sameRect(app.rect, m.apply), "rptr picker: Apply is its own rect");
+  check(app.valid() && sameRect(app.rect, m.applyTap),
+        "rptr picker: Apply target is its own rect");
   check(!pressTargetForRptrMapPick(m, m.map.x + 20, m.map.y + 60).valid(),
         "rptr picker: the map pans, no pressed look");
 }

@@ -465,7 +465,7 @@ int settingsTabHit(const SettingsView& v, int x, int y) {
 bool settingsBackHit(const SettingsView& v, int x, int y) {
   const SettingsLayout L = settingsLayoutFor((int16_t)l2().width, (int16_t)l2().height, v.subPage,
                                              false, v.titleAction[0] != 0);
-  return L.backButton.contains(x, y);
+  return L.backTap.contains(x, y);
 }
 
 // EST-363: the title row's commit action. Back is on the left of the same row and the action on the

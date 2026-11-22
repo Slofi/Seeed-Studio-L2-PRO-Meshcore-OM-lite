@@ -112,7 +112,10 @@ struct ChatLayout {
   Rect headDot;     // the gold dot counting unread in the OTHER chats (empty while none wait)
   Rect msgs;        // the message band
   Rect compose;     // the compose line (empty while the sheet is open)
-  Rect field;       // the draft field: the whole compose row (tapping it opens the keyboard)
+  Rect field;       // the DRAWN draft plate (20 px, centred in the row)
+  // EST-S517-size: the tap band of the compose row. The DRAWN plate is kFieldH (20 px); a finger on
+  // the 30 px row above or below it still opens the keyboard, and the pressed look covers the band.
+  Rect fieldTap;
   bool osk = false;
   Rect sheet;
   Rect replyBar;    // empty when the draft is not answering a message
@@ -121,15 +124,22 @@ struct ChatLayout {
   // drawing and the tap (sendButtonHit), it is 30 x 26, and it is empty on the Settings / RPTR
   // editors, whose sheet keeps its Send key.
   Rect sendBtn;
+  // EST-S517-size: the send button's and the draft X's TAP rectangles: 30 x 30 around the 26 px
+  // drawn keys, both inside the draft line's own band (2 px above and below). The pair touches on
+  // the send button's left edge and never overlaps.
+  Rect sendBtnTap;
   // 2026-11-15 (S508): the draft's X on the SAME line, just left of the send button (26 x 26), and the
   // Nodes search's own X at the end of its 18 px line. One rectangle each, drawn and answered only
   // while there is something to clear: an empty draft's X is dim and does nothing, the send button's
   // rule. The text plate stops short of it, so typed text never runs under the X.
   Rect clearBtn;
+  Rect clearBtnTap;
   // The X inside the CLOSED compose field's right end. Laid out always; drawn and answered only while
   // a draft exists, so the row keeps its full-width look when there is nothing to clear. This is the
   // CardKB's discard: with the sheet closed it is the only one-tap way back to an empty line.
+  // EST-S517-size: drawn 14 x 14, tap 30 x 30 (the compose row's full height, see fieldTap).
   Rect fieldClear;
+  Rect fieldClearTap;
   Rect keys[4][10];       // the DRAWN key rectangles (the mock's 4 px side pad stays visible)
   Rect keyHit[4][10];     // the touch rectangles: outer keys reach the screen edges, bottom row the floor
   uint8_t keyCount[4] = {0, 0, 0, 0};
@@ -139,7 +149,7 @@ struct ChatLayout {
   Rect selManage;          // the pinned last row: "Manage channels"
   // EST-382: the ADVERT key and its Flood / Local dropdown. The rectangles are always laid out; the
   // menu is drawn and hit only while ChatView::advertMenu is true.
-  Rect advert;             // the key in the freed right of the header (>= 30 x 26)
+  Rect advert;             // the key in the freed right of the header (kTapMin tall since S517)
   Rect advertMenu;         // the small panel under the key
   Rect advertOpt[2];       // Flood, Local
 };
@@ -153,10 +163,11 @@ bool sendEnabled(const char* draft);
 // dim X plus the no-op tap are one state, so the look and the action cannot disagree.
 inline bool draftClearable(const char* draft) { return draft != nullptr && draft[0] != 0; }
 
-// The send button's hit test: one rectangle, the one the button is drawn on. Cannot answer while the
-// layout has no button (the keyboard is closed or a Settings editor is up).
+// The send button's hit test: its TAP rectangle (EST-S517-size: 30 x 30 around the 30 x 26 key),
+// which is also the pressed look's rectangle, so the tint never sits where the tap would not land.
+// Cannot answer while the layout has no button (the keyboard is closed or a Settings editor is up).
 inline bool sendButtonHit(const ChatLayout& g, int x, int y) {
-  return !g.sendBtn.empty() && g.sendBtn.contains(x, y);
+  return !g.sendBtnTap.empty() && g.sendBtnTap.contains(x, y);
 }
 
 // A key under a point. keyAt() uses keyHit, never the drawn rectangles.

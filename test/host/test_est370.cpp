@@ -28,11 +28,12 @@ static void testNamesKey() {
   const MapChrome c = mapChromeFor(L, false);
   CHECK(c.names.right() == c.zoomIn.right());
   CHECK(c.names.x == c.zoomOut.x);
-  // EST-373/374: 25 px wide (the widest icon, 17, plus 4 px each side), 31 px tall: EST-374's chip
-  // puts a 26 px tap target above the top tab, which costs the column 1 px of its band. 2026-11-15
-  // (S508): the 22 px status bar gives the canvas 4 px back, so the five tabs are 32.
+  // EST-373/374: 25 px wide (the widest icon, 17, plus 4 px each side). EST-S517-size: the chip's
+  // 30 x 30 target above the top tab and the 30 px bar leave five 30 px tabs; each one's TAP rect is
+  // kTapMin wide, extended to the left (the right edge is the screen edge).
   CHECK(c.names.w == kMapTabW && c.names.w == 25);
-  CHECK(c.names.h == 32);
+  CHECK(c.names.h == 30);
+  CHECK(c.namesTap.w == kTapMin && c.namesTap.h == 30);
   CHECK(c.names.y == c.traces.y - c.traces.h - kMapTabGap);   // the top tab of the column
   CHECK(c.names.y >= c.chipTap.bottom());                     // below the chip's target, never on it
   CHECK(!c.names.overlaps(c.traces));
@@ -41,12 +42,12 @@ static void testNamesKey() {
   CHECK(!c.names.overlaps(c.zoomOut));
   CHECK(!c.names.overlaps(c.zoomLabel));
 
-  // The 320x240 geometry quoted in PROGRESS.md: right edge 320, x 295, y 51..83 (S508: was 56..87
-  // with the 26 px bar).
+  // The 320x240 geometry quoted in PROGRESS.md: right edge 320, x 295, y 56..86 (the five 30 px tabs
+  // fill the band between the chip's target and the 30 px bar).
   CHECK(c.names.x == 295);
   CHECK(c.names.right() == 320);
-  CHECK(c.names.y == 51);
-  CHECK(c.names.bottom() == 83);
+  CHECK(c.names.y == 56);
+  CHECK(c.names.bottom() == 86);
 
   // The one hit test: the centre of the tab is the Names tab, every pixel of it is.
   const int cx = c.names.x + c.names.w / 2;
@@ -55,7 +56,8 @@ static void testNamesKey() {
   CHECK(mapHitAt(c, nullptr, 0, c.names.x, c.names.y).kind == MapHitKind::Names);
   CHECK(mapHitAt(c, nullptr, 0, c.names.right() - 1, c.names.bottom() - 1).kind ==
         MapHitKind::Names);
-  CHECK(mapHitAt(c, nullptr, 0, c.names.x - 1, cy).kind != MapHitKind::Names);
+  CHECK(mapHitAt(c, nullptr, 0, c.namesTap.x + 1, cy).kind == MapHitKind::Names);
+  CHECK(mapHitAt(c, nullptr, 0, c.namesTap.x - 1, cy).kind != MapHitKind::Names);
   CHECK(mapHitAt(c, nullptr, 0, c.names.right(), cy).kind != MapHitKind::Names);
 
   // EST-416: the tab is DRAWN over the marker, so the visible tab wins the tap (the old rule here

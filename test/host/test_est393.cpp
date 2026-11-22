@@ -111,14 +111,25 @@ static void testKeys() {
   CHECK(rptrMapPickHitAt(m, ax, ay) == RptrMapPickHit::Apply);
   const PressTarget gps = pressTargetForRptrMapPick(m, gx, gy);
   const PressTarget app = pressTargetForRptrMapPick(m, ax, ay);
-  CHECK(gps.valid() && gps.rect.x == m.useGps.x && gps.rect.y == m.useGps.y &&
-        gps.rect.w == m.useGps.w && gps.rect.h == m.useGps.h);
-  CHECK(app.valid() && app.rect.x == m.apply.x && app.rect.y == m.apply.y &&
-        app.rect.w == m.apply.w && app.rect.h == m.apply.h);
+  // EST-S517-size: the DRAWN keys are 20 px tall and their pressed plate is the 30 px finger
+  // target that the hit test uses; the target still contains the drawn key.
+  CHECK(gps.valid() && gps.rect.x == m.useGpsTap.x && gps.rect.y == m.useGpsTap.y &&
+        gps.rect.w == m.useGpsTap.w && gps.rect.h == m.useGpsTap.h);
+  CHECK(app.valid() && app.rect.x == m.applyTap.x && app.rect.y == m.applyTap.y &&
+        app.rect.w == m.applyTap.w && app.rect.h == m.applyTap.h);
+  CHECK(m.useGpsTap.contains(m.useGps.x, m.useGps.y) &&
+        m.useGpsTap.contains(m.useGps.right() - 1, m.useGps.bottom() - 1));
+  CHECK(m.applyTap.contains(m.apply.x, m.apply.y) &&
+        m.applyTap.contains(m.apply.right() - 1, m.apply.bottom() - 1));
+  CHECK(m.useGpsTap.w >= kTapMin && m.useGpsTap.h >= kTapMin && m.applyTap.w >= kTapMin &&
+        m.applyTap.h >= kTapMin);
+  CHECK(!m.useGpsTap.overlaps(m.applyTap));
 
   // Their old place is now plain map: the banner and its keys moved together, so a tap where the
-  // key used to hover is no longer a key.
-  const int oldKeyY = L.tabbar.y - 42 + 20 + 10;   // the old panel's key centre
+  // key used to hover is no longer a key. 203 is where the key centre was while the panel hung from
+  // the OLD 25 px tab bar (215): the panel now starts at the screen floor, and its key centre is
+  // lower, so 203 is above both keys and is the map.
+  const int oldKeyY = 215 - 42 + 20 + 10;   // the old panel's key centre
   CHECK(oldKeyY == 203);
   CHECK(rptrMapPickHitAt(m, gx, oldKeyY) == RptrMapPickHit::Map);
   CHECK(!pressTargetForRptrMapPick(m, gx, oldKeyY).valid());

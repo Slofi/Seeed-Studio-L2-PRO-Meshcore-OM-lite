@@ -221,11 +221,11 @@ static void testHeadAndSelector() {
 
   // --- the header replaces the chip strip in the same row --------------------
   CHECK(c.head.x == L.content.x && c.head.y == L.content.y && c.head.w == L.content.w);
-  // EST-382 made the header 26 px for a 30 x 26 ADVERT key. 2026-11-15 (S508, Filip: "make the Advert
-  // button slimer in hight") it is 20: the key is 62 wide, sits alone in its band, and the dropdown
-  // under it keeps its 36 px rows. Nodes/Info keep kHeadH.
+  // EST-382 made the header 26 px for a 30 x 26 ADVERT key; S508 cut it to 20; EST-S517-size puts it
+  // back to the 30 px finger minimum, so the drawn key IS its tap rectangle again.
   CHECK(c.head.h == kChatHeadH);
-  CHECK(kAdvertH == 20 && kChatHeadH == kAdvertH);
+  CHECK(kAdvertH == kTapMin && kChatHeadH == kAdvertH);
+  CHECK(c.advert.h >= kTapMin && c.advert.w >= kTapMin);
   CHECK(c.advert.h == kAdvertH && c.advert.w == kAdvertW);
   CHECK(c.advert.right() == L.content.right() - kHeadPadX);
   CHECK(c.advertMenu.y == c.head.bottom());
@@ -296,12 +296,20 @@ static void testHeadAndSelector() {
   CHECK(selRowAt(list, 4, 0, 0, top0 + kSelRowH - 1) == 0);
   CHECK(selRowAt(list, 4, 0, 0, top0 + kSelRowH) == 1);
   CHECK(selRowAt(list, 4, 0, 0, list.y) == -1);            // the "Channels" label
-  CHECK(selRowAt(list, 4, 0, 0, list.bottom() - 1) == 3);  // the last visible row
+  // EST-S517-size: the rows are 36 px and the list is shorter, so the last VISIBLE row at scroll 0 is
+  // the third (its bottom 5 px are clipped by the list); pick it from the arithmetic, not a literal.
+  int lastVisible = -1;
+  for (int i = 0; i < 4; ++i) {
+    const int t = selRowTop(list, 4, 0, i, 0);
+    if (t <= list.bottom() - 1 && t + kSelRowH > list.y) lastVisible = i;
+  }
+  CHECK(lastVisible == 2);
+  CHECK(selRowAt(list, 4, 0, 0, list.bottom() - 1) == lastVisible);
   CHECK(selRowAt(list, 4, 0, 0, list.bottom()) == -1);     // under the Manage row
   CHECK(selRowAt(list, 4, 0, 0, list.y - 1) == -1);
   // scrolled to the end: the rows moved up, the same row still answers at its own top
-  CHECK(selRowAt(list, 4, 0, maxS, selRowTop(list, 4, 0, 2, maxS)) == 2);
-  CHECK(selRowAt(list, 4, 0, maxS, selRowTop(list, 4, 0, 2, maxS) + kSelRowH) == 3);
+  CHECK(selRowAt(list, 4, 0, maxS, selRowTop(list, 4, 0, 3, maxS)) == 3);
+  CHECK(selRowTop(list, 4, 0, 3, maxS) >= list.y && selRowTop(list, 4, 0, 3, maxS) < list.bottom());
   CHECK(selRowAt(list, 4, 0, maxS, list.bottom() - 1) == -1);   // the empty DM line, not a row
 
   // a tap on a row while it is scrolled half out of the list still needs a visible y
@@ -366,7 +374,8 @@ static void testComposeAndSheet() {
       }
     }
   }
-  CHECK(kOskKeyH == 22);
+  CHECK(kOskKeyH == 26);   // EST-S517-size: the agreed key height
+  CHECK(kOskKeyH >= 26);   // never back under the old 22 by accident
   // EST-406: the chat's Send key is gone from the bottom row of both pages.
   CHECK(o.keyCount[0] == 10 && o.keyCount[1] == 9 && o.keyCount[2] == 9 && o.keyCount[3] == 5);
 
@@ -411,7 +420,7 @@ static void testComposeAndSheet() {
   // Send on the sheet, and the Done key is where the editors keep Send.
   const ChatLayout ns = chatLayoutFor(L, true, false, false, false, KeyboardField::NodeSearch);
   CHECK(ns.sheet.h == kOskPad * 2 + 4 * kOskKeyH + 3 * kOskKeyGap);
-  CHECK(ns.sheet.h == 102);
+  CHECK(ns.sheet.h == 118);   // EST-S517-size: 8 + 4 * 26 + 3 * 2, no draft line
   CHECK(ns.draft.empty() && ns.sendBtn.empty() && ns.clearBtn.empty());
   CHECK(ns.keys[0][0].y == ns.sheet.y + kOskPad);                       // the keys start at the top
   CHECK(ns.keys[3][0].bottom() + kOskPad == ns.sheet.bottom());
@@ -1165,7 +1174,8 @@ static void testEmojiPad() {
   CHECK(e.area.y == g.keys[0][0].y);
   CHECK(e.area.bottom() == g.keys[3][0].bottom());
   CHECK(e.cols == 12);
-  CHECK(e.rows == 3);
+  // EST-S517-size: the key rows are 110 px now (4 x 26 + 3 x 2), so the grid shows four rows.
+  CHECK(e.rows == 4);
   CHECK(e.grid.h >= e.rows * kEmojiCell);
   CHECK(e.recent[0].w == kEmojiRecentCell && e.recent[0].h == kEmojiRecentCell);
   // EST-406: no Send of its own any more; the Recent strip is free to its right and the composer's
@@ -1189,14 +1199,16 @@ static void testEmojiPad() {
   CHECK(emojiPadHit(e, e.recentStrip.right() - 2, e.recent[0].y + 2).recent == -1);
   CHECK(emojiPadHit(e, e.recentStrip.right() - 2, e.recent[0].y + 2).cell == -1);
 
-  // A 40-entry group needs two rows of scroll; at max the last cell ends on the viewport floor.
-  const int maxS = emojiPadMaxScroll(e, 40);
+  // EST-S517-size: 48 cells (four rows of twelve) fit the taller grid, so a 40-entry group no longer
+  // scrolls. A 60-entry group needs one row of scroll; at max the last cell ends on the viewport floor.
+  CHECK(emojiPadMaxScroll(e, 40) == 0);
+  const int maxS = emojiPadMaxScroll(e, 60);
   CHECK(maxS > 0);
-  CHECK(maxS == emojiPadContentHeight(e, 40) - e.grid.h);
-  const EmojiPadLayout e2 = emojiPadLayout(L, g, 16, 0, maxS, 40);
-  const Rect last = emojiPadCell(e2, 39);
+  CHECK(maxS == emojiPadContentHeight(e, 60) - e.grid.h);
+  const EmojiPadLayout e2 = emojiPadLayout(L, g, 16, 0, maxS, 60);
+  const Rect last = emojiPadCell(e2, 59);
   CHECK(last.bottom() == e2.grid.bottom());
-  CHECK(emojiPadHit(e2, last.x + 2, last.y + 2).cell == 39);
+  CHECK(emojiPadHit(e2, last.x + 2, last.y + 2).cell == 59);
   CHECK(emojiPadMaxScroll(e, 12) == 0);   // a group that fits does not scroll
   CHECK(emojiPadLayout(L, g, 0, 0, 0, 0).area.empty() == false);   // an empty group still lays out
 }

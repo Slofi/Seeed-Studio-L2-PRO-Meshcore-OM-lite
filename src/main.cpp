@@ -1533,13 +1533,13 @@ static void handleChatTap(int x, int y) {
         if (tab >= 0) { showTab(tab); return; }
       }
       // A tap on the radio fault mark says which fault it is; nothing when the mark is not showing.
-      if (L.radioFault().contains(x, y)) {
+      if (L.radioFaultTap().contains(x, y)) {
         showRadioFaultToast();
         return;
       }
       // The gear is the only door to Settings (Filip, 2026-11-10); the channel list is reached from
       // the selector's "Manage channels" row.
-      if (L.gear().contains(x, y)) {
+      if (L.gearTap().contains(x, y)) {
         openSettings(1, om::ui::SettingsTab::Chat);
         return;
       }
@@ -4040,14 +4040,14 @@ static bool pressTargetAt(int x, int y, om::ui::PressTarget* out) {
         return true;
       }
     }
-    if (L.radioFault().contains(x, y)) {
+    if (L.radioFaultTap().contains(x, y)) {
       out->kind = om::ui::PressKind::Button;
-      out->rect = L.radioFault();
+      out->rect = L.radioFaultTap();
       return true;
     }
-    if (L.gear().contains(x, y)) {
+    if (L.gearTap().contains(x, y)) {
       out->kind = om::ui::PressKind::Button;
-      out->rect = L.gear();
+      out->rect = L.gearTap();
       return true;
     }
     return false;
@@ -4065,14 +4065,14 @@ static bool pressTargetAt(int x, int y, om::ui::PressTarget* out) {
       }
       out->kind = om::ui::PressKind::None;
     }
-    if (L.radioFault().contains(x, y)) {
+    if (L.radioFaultTap().contains(x, y)) {
       out->kind = om::ui::PressKind::Button;
-      out->rect = L.radioFault();
+      out->rect = L.radioFaultTap();
       return true;
     }
-    if (L.gear().contains(x, y)) {
+    if (L.gearTap().contains(x, y)) {
       out->kind = om::ui::PressKind::Button;
-      out->rect = L.gear();
+      out->rect = L.gearTap();
       return true;
     }
     *out = om::map_tab::pressTarget(x, y);
@@ -4088,14 +4088,14 @@ static bool pressTargetAt(int x, int y, om::ui::PressTarget* out) {
         out->rect = L.tab((om::ui::Tab)tab);
         return true;
       }
-      if (L.radioFault().contains(x, y)) {
+      if (L.radioFaultTap().contains(x, y)) {
         out->kind = om::ui::PressKind::Button;
-        out->rect = L.radioFault();
+        out->rect = L.radioFaultTap();
         return true;
       }
-      if (L.gear().contains(x, y)) {
+      if (L.gearTap().contains(x, y)) {
         out->kind = om::ui::PressKind::Button;
-        out->rect = L.gear();
+        out->rect = L.gearTap();
         return true;
       }
     }
@@ -4147,13 +4147,13 @@ static void handleTap(int x, int y, bool longPress) {
       showTab(tab);
       return;
     }
-    if (L.gear().contains(x, y)) {
+    if (L.gearTap().contains(x, y)) {
       // EST-347: the gear opens Settings on the tab of THIS screen, and Back returns here.
       openSettings(0, om::ui::SettingsTab::Nodes);
       return;
     }
     // The radio fault mark: a tap explains it, an empty slot does nothing.
-    if (L.radioFault().contains(x, y)) {
+    if (L.radioFaultTap().contains(x, y)) {
       showRadioFaultToast();
       return;
     }
@@ -4168,8 +4168,8 @@ static void handleTap(int x, int y, bool longPress) {
     const bool tucked = om::ui::mapBarsTucked(om::map_tab::tabsHidden(), true);
     const int tab = tucked ? -1 : L.tabAt(x, y);
     if (tab >= 0) { showTab(tab); return; }
-    if (L.gear().contains(x, y)) { openSettings(2, om::ui::SettingsTab::Map); return; }
-    if (L.radioFault().contains(x, y)) { showRadioFaultToast(); return; }
+    if (L.gearTap().contains(x, y)) { openSettings(2, om::ui::SettingsTab::Map); return; }
+    if (L.radioFaultTap().contains(x, y)) { showRadioFaultToast(); return; }
     // EST-371: the Map's chrome hit test (zoom, follow, Traces, Names, a marker, closing the callout)
     // and its redraw live in screens/map_tab.cpp. The tab bar, gear and fault mark above are the
     // shell's, exactly as on every other tab.
@@ -4184,8 +4184,8 @@ static void handleTap(int x, int y, bool longPress) {
     if (!om::rptr_tab::keyboardOpen()) {
       const int tab = L.tabAt(x, y);
       if (tab >= 0) { showTab(tab); return; }
-      if (L.gear().contains(x, y)) { openSettings(3, om::ui::SettingsTab::Rptr); return; }
-      if (L.radioFault().contains(x, y)) { showRadioFaultToast(); return; }
+      if (L.gearTap().contains(x, y)) { openSettings(3, om::ui::SettingsTab::Rptr); return; }
+      if (L.radioFaultTap().contains(x, y)) { showRadioFaultToast(); return; }
     }
 
     if (om::rptr_tab::tap(x, y)) return;

@@ -44,7 +44,8 @@ static void testTabWidth() {
   // Heights are the layout's: the same 32 px for all five, computed from the band, not baked in.
   CHECK(c.names.h == c.traces.h && c.traces.h == c.lock.h && c.lock.h == c.zoomIn.h &&
         c.zoomIn.h == c.zoomOut.h);
-  CHECK(c.names.h == 32);   // EST-374 took 1 px of the band; S508's 22 px bar gave 4 px back
+  // EST-S517-size: the chip's target is 30 x 30 and the bar is 30, so five equal tabs are 30 px.
+  CHECK(c.names.h == 30);
   CHECK(c.zoomOut.bottom() == l2().tabbar.y);
 }
 
@@ -68,8 +69,18 @@ static void testRectsAreTaps() {
     for (int i = 0; i < kMapTabCount; ++i) {
       const Rect r = tabs[i].rect;
       // Shown, the drawn rectangle answers its own switch; hidden, the 6 px sliver it still draws
-      // answers the hide/show key (nothing invisible fires).
+      // answers the hide/show key (nothing invisible fires). EST-S517-size: the SHOWN tab's finger
+      // target is kTapMin wide (grown left), so the drawn rect is inside it, not equal to it.
       const MapHitKind want = hidden ? MapHitKind::TabsToggle : tabs[i].kind;
+      const Rect tapRect = hidden ? r
+                                  : (i == 0 ? c.zoomOutTap
+                                            : (i == 1 ? c.zoomInTap
+                                                      : (i == 2 ? c.lockTap
+                                                                : (i == 3 ? c.tracesTap
+                                                                          : c.namesTap))));
+      CHECK(tapRect.right() == r.right());
+      CHECK(tapRect.contains(r.x, r.y) && tapRect.contains(r.right() - 1, r.bottom() - 1));
+      if (!hidden) CHECK(tapRect.w == kTapMin && tapRect.h >= kTapMin);
       // Flush with the screen edge: x + w == 320, always.
       CHECK(r.right() == 320);
       CHECK(r.x + r.w == 320);
@@ -88,9 +99,10 @@ static void testRectsAreTaps() {
       CHECK(mapHitAt(c, nullptr, 0, r.x, r.bottom() - 1).kind == want);
       CHECK(mapHitAt(c, nullptr, 0, r.right() - 1, r.bottom() - 1).kind == want);
       CHECK(mapHitAt(c, nullptr, 0, mx, my).kind == want);
-      // One pixel to the LEFT of the drawn rectangle is not that tab: the tap zone did not stay wide
-      // while the drawing got narrow.
-      CHECK(mapHitAt(c, nullptr, 0, r.x - 1, my).kind != want);
+      // EST-S517-size: the margin left of the drawn tab belongs to it; one pixel left of the TAP
+      // rect does not (hidden, the sliver's own 6 px are the whole target).
+      CHECK(mapHitAt(c, nullptr, 0, tapRect.x, my).kind == want);
+      CHECK(mapHitAt(c, nullptr, 0, tapRect.x - 1, my).kind != want);
       // No tab overlaps another, and no tab reaches into the status bar.
       CHECK(!r.overlaps(c.status));
       for (int k = 0; k < kMapTabCount; ++k) {
@@ -103,7 +115,9 @@ static void testRectsAreTaps() {
   // The old 44 px tap zone is gone: at the old left edge (276) the map answers, not a tab.
   const MapChrome c = mapChromeFor(l2(), false);
   CHECK(mapHitAt(c, nullptr, 0, 276, c.names.y + 2).kind == MapHitKind::Map);
-  CHECK(mapHitAt(c, nullptr, 0, 294, c.zoomIn.y + 2).kind == MapHitKind::Map);
+  // EST-S517-size: the target starts at 290 (kTapMin wide, flush right); 289 is the map.
+  CHECK(mapHitAt(c, nullptr, 0, 289, c.zoomIn.y + 2).kind == MapHitKind::Map);
+  CHECK(mapHitAt(c, nullptr, 0, 290, c.zoomIn.y + 2).kind == MapHitKind::ZoomIn);
   CHECK(mapHitAt(c, nullptr, 0, 295, c.zoomIn.y + 2).kind == MapHitKind::ZoomIn);
 }
 

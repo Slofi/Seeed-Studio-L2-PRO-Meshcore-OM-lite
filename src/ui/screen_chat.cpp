@@ -712,7 +712,7 @@ ChatHitResult chatScreenHit(const ChatView& v, int x, int y) {
       return r;
     }
     // 2026-11-15 (S508): the draft's X, just left of Send, on the same line.
-    if (draftClearable(v.draft) && !g.clearBtn.empty() && g.clearBtn.contains(x, y)) {
+    if (draftClearable(v.draft) && !g.clearBtnTap.empty() && g.clearBtnTap.contains(x, y)) {
       r.hit = ChatHit::ClearDraft;
       return r;
     }
@@ -781,11 +781,11 @@ ChatHitResult chatScreenHit(const ChatView& v, int x, int y) {
   }
   // The whole compose row is the draft field: a tap anywhere on it opens the keyboard sheet. The one
   // exception is the X in its right end while a draft exists (2026-11-15, S508): that tap discards.
-  if (draftClearable(v.draft) && !g.fieldClear.empty() && g.fieldClear.contains(x, y)) {
+  if (draftClearable(v.draft) && !g.fieldClearTap.empty() && g.fieldClearTap.contains(x, y)) {
     r.hit = ChatHit::ClearDraft;
     return r;
   }
-  if (g.field.contains(x, y)) {
+  if (g.fieldTap.contains(x, y)) {
     r.hit = ChatHit::Field;
     return r;
   }
@@ -854,16 +854,16 @@ PressTarget chatPressTarget(const ChatView& v, int x, int y) {
     // EST-406: the send button is a target only while it can act. A dim (empty / whitespace draft)
     // button shows no pressed look, exactly as it does nothing when tapped.
     case ChatHit::SendDraft:
-      if (!sendEnabled(v.draft) || g.sendBtn.empty()) return t;
+      if (!sendEnabled(v.draft) || g.sendBtnTap.empty()) return t;
       t.kind = PressKind::Button;
-      t.rect = g.sendBtn;
+      t.rect = g.sendBtnTap;
       return t;
 
     // 2026-11-15 (S508): the draft's X, the same rule in both of its places: a pressed look only while
     // it can act, on exactly the rectangle the hit test answered with.
     case ChatHit::ClearDraft: {
       if (!draftClearable(v.draft)) return t;
-      const Rect& r = v.osk ? g.clearBtn : g.fieldClear;
+      const Rect& r = v.osk ? g.clearBtnTap : g.fieldClearTap;
       if (r.empty()) return t;
       t.kind = PressKind::Button;
       t.rect = r;
@@ -893,7 +893,7 @@ PressTarget chatPressTarget(const ChatView& v, int x, int y) {
       return t;
     case ChatHit::Field:
       t.kind = PressKind::Row;
-      t.rect = g.osk ? g.draft : g.field;
+      t.rect = g.osk ? g.draft : g.fieldTap;
       return t;
 
     case ChatHit::SheetRow: {

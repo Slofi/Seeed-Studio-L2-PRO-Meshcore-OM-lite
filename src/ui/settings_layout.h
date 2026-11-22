@@ -156,24 +156,31 @@ struct SettingRow {
   bool danger = false;         // Button: destructive (red edge, as today's delete)
 };
 
+// EST-S517-size: every TAPPABLE row is kRowH (36): a Value/Chevron/Check/Toggle/Stepper row, and a
+// Button row too (it was 30, the old minimum). A Section label (20), a Warn box (44) and a Note (22)
+// are text, not targets, so they keep the height their words need. A Button's drawn box follows its
+// row (r.h - 6), so the key grows with it.
 constexpr int16_t settingsRowHeight(SetRowKind kind) {
   switch (kind) {
     case SetRowKind::Section: return 20;
     case SetRowKind::Warn:    return 44;   // three 11 px lines and the box padding
     case SetRowKind::Note:    return 22;
-    case SetRowKind::Button:  return 30;
-    case SetRowKind::Stepper: return kRowH;   // 30, the mock's min-height
+    case SetRowKind::Button:  return kRowH;
+    case SetRowKind::Stepper: return kRowH;   // 36, the mock's min-height grew with the lists
     default:                  return kRowH;
   }
 }
 
 // ------------------------------------------------------------------------------------------- layout
-// The status bar is the app's own (26 px). On the root the settings tab row follows it (25 px), then
-// a title row with the back key (26 px). A sub-page has no tab row: the back key and the title move
-// up under the status bar, which is the mock's setwrap.
+// The status bar is the app's own (22 px). On the root the settings tab row follows it (30 px, the
+// bottom bar's own height), then a title row with the back key. A sub-page has no tab row: the back
+// key and the title move up under the status bar, which is the mock's setwrap.
+// EST-S517-size: the title row is kTapMin (30), because Back and the page's action are finger targets
+// and the row above them (the tab row) is a target too: a taller key cannot be given 30 px without
+// stealing the tabs' pixels. The drawn keys stay 18 px; their tap rectangles fill the row.
 constexpr int16_t kSetTabH = kTabH;   // the tab row is the bottom tab bar s height
 constexpr int16_t kSetPadX = 7;      // .setrow padding 3px 7px
-constexpr int16_t kSetTitleH = 26;
+constexpr int16_t kSetTitleH = kTapMin;
 constexpr int16_t kSetBackW = 50;
 constexpr int16_t kSetBackH = 18;
 // EST-363 (Filip, 2026-11-10): "The 'Use this sound' button should be in the bar where 'Back' and
@@ -189,7 +196,9 @@ struct SettingsLayout {
   Rect tabrow;
   Rect title;
   Rect backButton;
+  Rect backTap;        // EST-S517-size: backButton grown to the whole title row's height (kTapMin)
   Rect titleAction;    // EST-363: the page's commit action in the title row (empty when the page has none)
+  Rect titleActionTap; // EST-S517-size: the action's finger target (kTapMin tall, inside the title row)
   Rect body;
   Rect tabs[kSettingsTabCount];
   bool subPage = false;
@@ -223,6 +232,11 @@ constexpr SettingsLayout settingsLayoutFor(int16_t w, int16_t h, bool subPage,
                              (int16_t)(titleTop + (kSetTitleH - kSetActionH) / 2), kSetActionW,
                              kSetActionH}
                       : Rect{};
+  // EST-S517-size: both title-row keys get the row's full height as their finger target. The two are
+  // 50 and 52 px wide at opposite ends, so their margins can never meet.
+  const Rect titleBand{0, titleTop, w, kSetTitleH};
+  L.backTap = tapRectAround(L.backButton, titleBand);
+  L.titleActionTap = tapRectAround(L.titleAction, titleBand);
   const int16_t bodyTop = (int16_t)(titleTop + kSetTitleH);
   L.body = Rect{0, bodyTop, w, (int16_t)(h - bodyTop)};
   if (selector) {
@@ -246,7 +260,9 @@ struct SettingsModalLayout {
   Rect box;
   Rect text;
   Rect cancel;
+  Rect cancelTap;    // EST-S517-size: the 26 px key's 30 px finger target, inside the box
   Rect confirm;
+  Rect confirmTap;
 };
 
 constexpr SettingsModalLayout settingsModalLayoutFor(int16_t w, int16_t h) {
@@ -260,14 +276,18 @@ constexpr SettingsModalLayout settingsModalLayoutFor(int16_t w, int16_t h) {
   const int16_t bh = 26;
   m.cancel = Rect{(int16_t)(m.box.x + 12), (int16_t)(m.box.bottom() - bh - 12), bw, bh};
   m.confirm = Rect{(int16_t)(m.box.right() - 12 - bw), (int16_t)(m.box.bottom() - bh - 12), bw, bh};
+  // EST-S517-size: the pop-up keys are DRAWN 26 px tall; their targets are kTapMin, centred and
+  // still inside the box (they have no neighbour within 100 px).
+  m.cancelTap = tapRectAround(m.cancel, m.box);
+  m.confirmTap = tapRectAround(m.confirm, m.box);
   return m;
 }
 
 enum class SettingsModalHit : uint8_t { None = 0, Cancel, Confirm, Outside };
 
 constexpr SettingsModalHit settingsModalHitAt(const SettingsModalLayout& m, int x, int y) {
-  if (m.cancel.contains(x, y)) return SettingsModalHit::Cancel;
-  if (m.confirm.contains(x, y)) return SettingsModalHit::Confirm;
+  if (m.cancelTap.contains(x, y)) return SettingsModalHit::Cancel;
+  if (m.confirmTap.contains(x, y)) return SettingsModalHit::Confirm;
   return SettingsModalHit::Outside;
 }
 
@@ -282,7 +302,7 @@ constexpr int settingsTabAtIn(const SettingsLayout& L, int x, int y) {
 // EST-363: a tap on the title row's commit action. Nothing else in the title row acts except Back,
 // and the two rectangles never overlap (Back is on the left, the action on the right).
 constexpr bool settingsTitleActionHitIn(const SettingsLayout& L, int x, int y) {
-  return !L.titleAction.empty() && L.titleAction.contains(x, y);
+  return !L.titleActionTap.empty() && L.titleActionTap.contains(x, y);
 }
 
 // EST-363: the action is live only when the page's draft differs from what is stored (the picker's
@@ -347,6 +367,17 @@ constexpr Rect settingsStepPlusRect(const Rect& row) {
               (int16_t)(row.y + (row.h - kSetStepW) / 2), kSetStepW, kSetStepW};
 }
 
+// EST-S517-size: the stepper's -/+ keys are DRAWN 18 x 18; their finger targets are kTapMin square,
+// centred in the kRowH row. The gap to the value (and to each other) is 70 px, so both grow without
+// ever meeting: the minus target stops at the plus key's drawn left edge and vice versa.
+constexpr Rect settingsStepMinusTapRect(const Rect& row) {
+  return tapRectAround(settingsStepMinusRect(row), row, -32768, settingsStepPlusRect(row).x);
+}
+
+constexpr Rect settingsStepPlusTapRect(const Rect& row) {
+  return tapRectAround(settingsStepPlusRect(row), row, settingsStepMinusRect(row).right());
+}
+
 constexpr Rect settingsStepValueRect(const Rect& row) {
   const Rect minus = settingsStepMinusRect(row);
   return Rect{(int16_t)(minus.right() + kSetStepGap), minus.y, kSetStepValueW, kSetStepW};
@@ -368,8 +399,8 @@ constexpr int16_t settingsToggleLabelW(const Rect& row, int valueW) {
 }
 
 constexpr int settingsStepperPart(const Rect& row, int x, int y) {
-  if (settingsStepMinusRect(row).contains(x, y)) return -1;
-  if (settingsStepPlusRect(row).contains(x, y)) return 1;
+  if (settingsStepMinusTapRect(row).contains(x, y)) return -1;
+  if (settingsStepPlusTapRect(row).contains(x, y)) return 1;
   return 0;
 }
 

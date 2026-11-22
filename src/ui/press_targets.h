@@ -36,14 +36,14 @@ inline PressTarget pressTargetForChrome(const Layout& L, int x, int y) {
     t.rect = L.tab((Tab)tab);
     return t;
   }
-  if (L.gear().contains(x, y)) {
+  if (L.gearTap().contains(x, y)) {
     t.kind = PressKind::Button;
-    t.rect = L.gear();
+    t.rect = L.gearTap();
     return t;
   }
-  if (L.radioFault().contains(x, y)) {
+  if (L.radioFaultTap().contains(x, y)) {
     t.kind = PressKind::Button;
-    t.rect = L.radioFault();
+    t.rect = L.radioFaultTap();
     return t;
   }
   return t;
@@ -134,14 +134,14 @@ inline PressTarget pressTargetForSettings(const SettingsLayout& L, const Setting
     }
     return t;
   }
-  if (!L.backButton.empty() && L.backButton.contains(x, y)) {
+  if (!L.backTap.empty() && L.backTap.contains(x, y)) {
     t.kind = PressKind::Button;
-    t.rect = L.backButton;
+    t.rect = L.backTap;
     return t;
   }
   if (settingsTitleActionHitIn(L, x, y)) {
     t.kind = PressKind::Button;
-    t.rect = L.titleAction;
+    t.rect = L.titleActionTap;
     return t;
   }
   if (rows == nullptr || count <= 0) return t;
@@ -153,12 +153,12 @@ inline PressTarget pressTargetForSettings(const SettingsLayout& L, const Setting
     const int part = settingsStepperPart(full, x, y);
     if (part < 0) {
       t.kind = PressKind::Button;
-      t.rect = settingsStepMinusRect(full);
+      t.rect = settingsStepMinusTapRect(full);
       return t;
     }
     if (part > 0) {
       t.kind = PressKind::Button;
-      t.rect = settingsStepPlusRect(full);
+      t.rect = settingsStepPlusTapRect(full);
       return t;
     }
     // The label and the value between the two keys: the row is a target (a tap there opens the
@@ -204,15 +204,15 @@ inline PressTarget pressTargetForMap(const MapChrome& c, const MapMarker* marker
   switch (hit.kind) {
     case MapHitKind::ZoomIn:
       t.kind = PressKind::Tab;
-      t.rect = c.tabsHidden ? c.zoomInShown : c.zoomIn;
+      t.rect = c.tabsHidden ? c.zoomInShownTap : c.zoomInTap;
       break;
     case MapHitKind::ZoomOut:
       t.kind = PressKind::Tab;
-      t.rect = c.tabsHidden ? c.zoomOutShown : c.zoomOut;
+      t.rect = c.tabsHidden ? c.zoomOutShownTap : c.zoomOutTap;
       break;
-    case MapHitKind::Lock:   t.kind = PressKind::Tab; t.rect = c.lock; break;
-    case MapHitKind::Traces: t.kind = PressKind::Tab; t.rect = c.traces; break;
-    case MapHitKind::Names:  t.kind = PressKind::Tab; t.rect = c.names; break;
+    case MapHitKind::Lock:   t.kind = PressKind::Tab; t.rect = c.lockTap; break;
+    case MapHitKind::Traces: t.kind = PressKind::Tab; t.rect = c.tracesTap; break;
+    case MapHitKind::Names:  t.kind = PressKind::Tab; t.rect = c.namesTap; break;
     case MapHitKind::TabsToggle:
       t.kind = PressKind::Tab;
       t.rect = c.chipTap;    // the finger target the hit test used (the chip itself is smaller)
@@ -258,7 +258,7 @@ inline PressTarget pressTargetForRptrPage(const RptrPageLayout& a, const rptr::S
   PressTarget t;
   const RptrHitResult hit = rptrPageHitAt(a, screen, scroll, x, y);
   switch (hit.kind) {
-    case RptrHit::Back:    t.kind = PressKind::Button; t.rect = a.back; break;
+    case RptrHit::Back:    t.kind = PressKind::Button; t.rect = a.backTap; break;
     // EST-399: the card's refresh key and the banner's button are CONTENT: they scroll with the
     // column. The pressed plate is the SAME scrolled slice rptrPageHitAt() accepted (EST-398 #2: it
     // used to paint the scroll-0 rectangle, so a scrolled page lit a gold plate lower down).
@@ -272,8 +272,8 @@ inline PressTarget pressTargetForRptrPage(const RptrPageLayout& a, const rptr::S
       break;
     case RptrHit::Apply:   t.kind = PressKind::Button; t.rect = a.apply; break;
     case RptrHit::BigButton: t.kind = PressKind::Button; t.rect = a.big; break;
-    case RptrHit::Input:   t.kind = PressKind::Row; t.rect = a.input; break;
-    case RptrHit::Send:    t.kind = PressKind::Button; t.rect = a.send; break;
+    case RptrHit::Input:   t.kind = PressKind::Row; t.rect = a.inputTap; break;
+    case RptrHit::Send:    t.kind = PressKind::Button; t.rect = a.sendTap; break;
     case RptrHit::RowBody:
     case RptrHit::RowMinus:
     case RptrHit::RowPlus:
@@ -285,13 +285,13 @@ inline PressTarget pressTargetForRptrPage(const RptrPageLayout& a, const rptr::S
       t.rect = rr.body.intersect(a.body);
       if (hit.kind == RptrHit::RowMinus) {
         t.kind = PressKind::Button;
-        t.rect = rr.keyA.intersect(a.body);
+        t.rect = rr.keyATap.intersect(a.body);
       } else if (hit.kind == RptrHit::RowPlus) {
         t.kind = PressKind::Button;
-        t.rect = rr.keyB.intersect(a.body);
+        t.rect = rr.keyBTap.intersect(a.body);
       } else if (hit.kind == RptrHit::RowKey) {
         t.kind = PressKind::Button;
-        t.rect = rr.keyA.intersect(a.body);
+        t.rect = rr.keyATap.intersect(a.body);
       }
       break;
     }
@@ -305,11 +305,11 @@ inline PressTarget pressTargetForRptrPage(const RptrPageLayout& a, const rptr::S
 inline PressTarget pressTargetForRptrMapPick(const RptrMapPickLayout& m, int x, int y) {
   PressTarget t;
   switch (rptrMapPickHitAt(m, x, y)) {
-    case RptrMapPickHit::Back:    t.kind = PressKind::Button; t.rect = m.back; break;
-    case RptrMapPickHit::ZoomIn:  t.kind = PressKind::Button; t.rect = m.zoomIn; break;
-    case RptrMapPickHit::ZoomOut: t.kind = PressKind::Button; t.rect = m.zoomOut; break;
-    case RptrMapPickHit::UseGps:  t.kind = PressKind::Button; t.rect = m.useGps; break;
-    case RptrMapPickHit::Apply:   t.kind = PressKind::Button; t.rect = m.apply; break;
+    case RptrMapPickHit::Back:    t.kind = PressKind::Button; t.rect = m.backTap; break;
+    case RptrMapPickHit::ZoomIn:  t.kind = PressKind::Button; t.rect = m.zoomInTap; break;
+    case RptrMapPickHit::ZoomOut: t.kind = PressKind::Button; t.rect = m.zoomOutTap; break;
+    case RptrMapPickHit::UseGps:  t.kind = PressKind::Button; t.rect = m.useGpsTap; break;
+    case RptrMapPickHit::Apply:   t.kind = PressKind::Button; t.rect = m.applyTap; break;
     default: break;
   }
   return t;

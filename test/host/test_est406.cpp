@@ -98,14 +98,14 @@ static void testKeysStay() {
   const ChatLayout letters = chatLayoutFor(L, true, false, false, false);
   const ChatLayout nums = chatLayoutFor(L, true, false, true, false);
 
-  // Backspace: letters row 2, last of the nine keys. The whole rect is the pre-ticket one (dump from
-  // the tree before this ticket: [258,190,58,22]); the draft line grew upward only, so the key rows
-  // keep their y, and row 2's key table did not change at all.
+  // Backspace: letters row 2, last of the nine keys. EST-S517-size: the sheet's four rows are 26 px
+  // (they were 22), so row 2 starts 8 px higher, at 182, and is 26 tall; its x and width are the
+  // pre-ticket ones (the row arithmetic did not change).
   CHECK(letters.keyCount[2] == 9);
-  CHECK(letters.keys[2][8].x == 258 && letters.keys[2][8].y == 190 &&
-        letters.keys[2][8].w == 58 && letters.keys[2][8].h == 22);
+  CHECK(letters.keys[2][8].x == 258 && letters.keys[2][8].y == 182 &&
+        letters.keys[2][8].w == 58 && letters.keys[2][8].h == 26);
   // The hit rect was ALWAYS wider than the drawn one for an outer key (it reaches the screen edge,
-  // EST-338); this ticket did not change that: same x, same y, height and right edge as before.
+  // EST-338); S517 did not change that: same x, same y, height and right edge as before.
   CHECK(letters.keyHit[2][8].x == letters.keys[2][8].x);
   CHECK(letters.keyHit[2][8].y == letters.keys[2][8].y);
   CHECK(letters.keyHit[2][8].h == letters.keys[2][8].h);
@@ -118,10 +118,10 @@ static void testKeysStay() {
   for (int c = 0; c < 9; ++c) {
     CHECK(letters.keys[2][c].x == old2[c].x && letters.keys[2][c].w == old2[c].w);
   }
-  // The 123 page's Backspace (row 2, last of ten) is unchanged too: [263,190,53,22].
+  // The 123 page's Backspace (row 2, last of ten) sits on the same 182 row, 26 tall.
   CHECK(nums.keyCount[2] == 10);
-  CHECK(nums.keys[2][9].x == 263 && nums.keys[2][9].y == 190 &&
-        nums.keys[2][9].w == 53 && nums.keys[2][9].h == 22);
+  CHECK(nums.keys[2][9].x == 263 && nums.keys[2][9].y == 182 &&
+        nums.keys[2][9].w == 53 && nums.keys[2][9].h == 26);
   const uint8_t numsRow2[10] = {22, 10, 10, 10, 10, 10, 10, 10, 10, 22};
   Rect oldNum2[10];
   rowOf(L, numsRow2, 10, oldNum2);
@@ -223,12 +223,15 @@ static void testSendButtonLayout() {
   }
 }
 
-// --- 4. the button's drawn rect IS its hit rect ---------------------------------------------------
+// --- 4. the button's hit rect wraps its drawn rect (EST-S517-size: 30 x 30 around 30 x 26) ---------
 static void testButtonHitIsItsRect() {
   const Layout& L = l2();
   const ChatLayout g = chatLayoutFor(L, true, false, false, false);
   const Rect& r = g.sendBtn;
   CHECK(r.w == 30 && r.h == 26);
+  CHECK(g.sendBtnTap.w == 30 && g.sendBtnTap.h == 30);
+  CHECK(g.sendBtnTap.contains(r.x, r.y) &&
+        g.sendBtnTap.contains(r.right() - 1, r.bottom() - 1));
   CHECK(sendButtonHit(g, r.x, r.y));                       // top left
   CHECK(sendButtonHit(g, r.right() - 1, r.y));             // top right
   CHECK(sendButtonHit(g, r.x, r.bottom() - 1));            // bottom left
@@ -236,9 +239,12 @@ static void testButtonHitIsItsRect() {
   CHECK(sendButtonHit(g, r.x + r.w / 2, r.y + r.h / 2));   // centre
   CHECK(!sendButtonHit(g, r.x - 1, r.y));
   CHECK(!sendButtonHit(g, r.right(), r.y));
-  CHECK(!sendButtonHit(g, r.x, r.y - 1));
-  CHECK(!sendButtonHit(g, r.x, r.bottom()));
-  // Every point of the rect answers, and no point of the text plate does.
+  // The 2 px margin above and below the drawn key is the same button; one pixel past it is not.
+  CHECK(sendButtonHit(g, r.x, r.y - 2));
+  CHECK(!sendButtonHit(g, r.x, r.y - 3));
+  CHECK(sendButtonHit(g, r.x, r.bottom() + 1));
+  CHECK(!sendButtonHit(g, r.x, r.bottom() + 2));
+  // Every point of the drawn rect answers, and no point of the text plate does.
   for (int y = r.y; y < r.bottom(); y += 5) {
     for (int x = r.x; x < r.right(); x += 5) CHECK(sendButtonHit(g, x, y));
   }

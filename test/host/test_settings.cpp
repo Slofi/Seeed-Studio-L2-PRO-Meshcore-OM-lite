@@ -76,14 +76,16 @@ static void testTabs() {
   int x = 0;
   for (int i = 0; i < kSettingsTabCount; ++i) {
     check(L.tabs[i].x == x, "tabs tile from the left edge");
-    check(L.tabs[i].y == 22 && L.tabs[i].h == 25, "tab row is under the 22 px status bar");
+    // EST-S517-size: the Settings tab row is the bottom bar's 30 px, a finger target too.
+    check(L.tabs[i].y == 22 && L.tabs[i].h == 30, "tab row is under the 22 px status bar");
     check(L.tabs[i].w == 64, "each tab is 64 px at 320");
     x += L.tabs[i].w;
   }
   check(x == 320, "five tabs tile the whole width");
-  check(L.tabrow.y == 22 && L.tabrow.h == 25, "tab row rect");
-  check(L.title.y == 47 && L.title.h == 26, "title row follows the tab row");
-  check(L.body.y == 73 && L.body.h == 167, "root body height");
+  check(L.tabrow.y == 22 && L.tabrow.h == 30, "tab row rect");
+  // EST-S517-size: the title row is 30 px so Back and the page action are finger targets.
+  check(L.title.y == 52 && L.title.h == 30, "title row follows the tab row");
+  check(L.body.y == 82 && L.body.h == 158, "root body height");
   check(L.status.h == 22, "status bar untouched (22 since S508)");
 
   check(settingsTabAtIn(L, 32, 38) == 0, "tap first tab");
@@ -92,11 +94,12 @@ static void testTabs() {
   check(settingsTabAtIn(L, 224, 38) == 3, "tap fourth tab");
   check(settingsTabAtIn(L, 300, 38) == 4, "tap fifth tab");
   check(settingsTabAtIn(L, 300, 21) == -1, "status bar is not a tab");
-  check(settingsTabAtIn(L, 300, 47) == -1, "title row is not a tab");
+  check(settingsTabAtIn(L, 300, 53) == -1, "title row is not a tab");
 
   const SettingsLayout S = settingsLayoutFor(320, 240, true);
   check(S.tabrow.empty(), "a sub-page has no tab row");
-  check(S.title.y == 22 && S.body.y == 48 && S.body.h == 192, "sub-page gives the body 25 px more");
+  check(S.title.y == 22 && S.body.y == 52 && S.body.h == 188,
+        "sub-page gives the body 30 px more (the tab row's height)");
   check(settingsTabAtIn(S, 160, 38) == -1, "no tabs on a sub-page");
   check(S.backButton.x == 6 && S.backButton.y > S.title.y &&
             S.backButton.bottom() <= S.title.bottom(),
@@ -105,6 +108,18 @@ static void testTabs() {
             L.backButton.bottom() <= L.title.bottom(),
         "root back key sits inside the title row");
   check(S.body.intersect(S.title).empty(), "body does not overlap the title");
+
+  // EST-S517-size: the DRAWN keys are still 18 px; the tap rectangles are the title row's height.
+  check(L.backTap.w == L.backButton.w && L.backTap.h == kTapMin,
+        "Back's target is the title row's height");
+  check(L.backTap.contains(L.backButton.x, L.backButton.y) &&
+            L.backTap.contains(L.backButton.right() - 1, L.backButton.bottom() - 1),
+        "Back's target contains the drawn key");
+  const SettingsLayout A = settingsLayoutFor(320, 240, true, false, true);
+  check(kSetActionH == 18 && A.titleAction.h == 18, "the action key is still drawn 18 px");
+  check(A.titleActionTap.w == A.titleAction.w && A.titleActionTap.h == kTapMin,
+        "action's target is the title row's height");
+  check(!A.titleActionTap.overlaps(A.backTap), "the two title-row targets never overlap");
 }
 
 static void testRows() {
@@ -117,20 +132,23 @@ static void testRows() {
   rows[5] = mk(SetRowKind::Note, "No node list settings yet.");
 
   check(settingsRowHeight(SetRowKind::Section) == 20, "section 20 px");
-  check(settingsRowHeight(SetRowKind::Value) >= 30, "row at least 30 px (the mock's min)");
+  // EST-S517-size: every TAPPABLE row is 36 px now (the old minimum was 30).
+  check(settingsRowHeight(SetRowKind::Value) == kRowH && kRowH == 36, "row is 36 px");
+  check(settingsRowHeight(SetRowKind::Button) == kRowH, "a button row is a finger row too");
   check(settingsRowHeight(SetRowKind::Warn) == 44, "warn box 44 px");
   check(settingsRowHeight(SetRowKind::Note) == 22, "note 22 px");
 
-  const int total = 20 + 30 + 30 + 44 + 30 + 22;
+  const int total = 20 + 36 + 36 + 44 + 36 + 22;
   check(settingsContentHeight(rows, 6) == total, "content height is the sum of row heights");
   check(settingsRowTop(rows, 6, 0) == 0, "first row at 0");
   check(settingsRowTop(rows, 6, 1) == 20, "second row after the section");
   check(settingsRowTop(rows, 6, 6) == total, "end of content");
 
   const SettingsLayout L = settingsLayoutFor(320, 240, false);
-  check(settingsMaxScroll(L, rows, 6) == total - 167, "root max scroll");
+  check(settingsMaxScroll(L, rows, 6) == total - 158, "root max scroll");
   const SettingsLayout S = settingsLayoutFor(320, 240, true);
-  check(settingsMaxScroll(S, rows, 6) == 0, "a sub-page with 176 px of rows does not scroll");
+  check(settingsMaxScroll(S, rows, 6) == total - 188,
+        "a sub-page with 194 px of rows scrolls 6 px");
 
   // Rectangles are contiguous and start on the body's top edge; the tap test uses the same ones.
   for (int i = 0; i < 6; ++i) {
@@ -142,6 +160,12 @@ static void testRows() {
       check(r.y == settingsRowRect(L, rows, 6, i - 1, 0).bottom(), "rows share an edge");
     }
     const Rect vis = settingsRowVisible(L, rows, 6, i, 0);
+    // EST-S517-size: 194 px of rows in a 158 px body means the last row is below the fold at scroll
+    // 0, so only a VISIBLE row answers. Its own rect is still the drawing's.
+    if (vis.empty()) {
+      check(settingsRowAtIn(L, rows, 6, 10, r.y + 1, 0) == -1, "a row below the body is dead");
+      continue;
+    }
     check(settingsRowAtIn(L, rows, 6, 10, vis.y + 1, 0) == i, "tap near the row top");
     check(settingsRowAtIn(L, rows, 6, 10, vis.bottom() - 1, 0) == i, "tap near the row bottom");
   }
@@ -155,8 +179,8 @@ static void testRows() {
   check(settingsRowAtIn(L, rows, 6, 10, L.body.y - 1, scroll) == -1, "above the body is dead");
   check(settingsRowAtIn(L, rows, 6, 10, L.title.y + 1, scroll) == -1, "title row is dead");
   check(settingsRowAtIn(L, rows, 6, 10, L.body.bottom(), scroll) == -1, "below the body is dead");
-  // At the deepest scroll the list's floor pixel still belongs to a row (167 px of body since the
-  // 22 px bar: 176 - 167 = 9 px of scroll).
+  // At the deepest scroll the list's floor pixel still belongs to a row (158 px of body, 194 px of
+  // rows: 36 px of scroll).
   check(settingsRowAtIn(L, rows, 6, 10, L.body.bottom() - 1, settingsMaxScroll(L, rows, 6)) >= 0,
         "the last visible pixel still answers");
 
@@ -485,7 +509,9 @@ static void testSettingsSelector() {
   // 320x240: the body is 163 px, the selector row takes 30 and the pinned row 30, so the list is
   // 103 px: three 30 px chat rows and the two 15 px section labels fit, four rows do not.
   check(L.selList.h == L.body.h - rowH - kSelManageH, "the list is what the body has left");
-  check(L.selList.h >= 3 * kSelRowH, "on the L2 at least three chats fit without scrolling");
+  // EST-S517-size: with 36 px rows and a 36 px pinned row, the Settings body leaves 86 px: two chat
+  // rows plus the two section labels, not three rows.
+  check(L.selList.h >= 2 * kSelRowH, "on the L2 at least two chats fit without scrolling");
 
   SelectorModel m;
   m.chatCount = 3;
@@ -500,7 +526,7 @@ static void testSettingsSelector() {
   const int maxScroll = selectorMaxScroll(m, L.selList);
   check(maxScroll == selContentHeight(2, 1) - L.selList.h,
         "the clamp is the list's content height over its window (the chat's own arithmetic)");
-  check(maxScroll > 0, "two channels and a DM are 17 px taller than the window");
+  check(maxScroll > 0, "two channels and a DM are 52 px taller than the window");
 
   // Rows answer where they are drawn.
   const int firstTop = selRowTop(L.selList, 2, 1, 0, 0);

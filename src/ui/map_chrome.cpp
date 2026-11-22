@@ -55,6 +55,16 @@ MapChrome mapChromeFor(const Layout& L, bool selected, bool tabsHidden) {
   c.lock = Rect{bx, (int16_t)(c.zoomIn.y - tabH - kMapTabGap), tabW, tabH};
   c.traces = Rect{bx, (int16_t)(c.lock.y - tabH - kMapTabGap), tabW, tabH};
   c.names = Rect{bx, (int16_t)(c.traces.y - tabH - kMapTabGap), tabW, tabH};
+  // EST-S517-size: the finger target of one tab. Shown, it is kTapMin wide, grown to the left (the
+  // right edge is the screen edge and must stay flush); hidden, it is the 6 px sliver itself.
+  auto tabTap = [&](const Rect& r) {
+    return tabsHidden ? r : tapRectAround(r, Rect{0, r.y, w, r.h});
+  };
+  c.zoomOutTap = tabTap(c.zoomOut);
+  c.zoomInTap = tabTap(c.zoomIn);
+  c.lockTap = tabTap(c.lock);
+  c.tracesTap = tabTap(c.traces);
+  c.namesTap = tabTap(c.names);
 
   // EST-374: the SHOWN-state zoom tabs, always. While the bars are hidden these are the ghost
   // glyphs' boxes (and their tap zones), so a hidden zoom tap lands exactly where the shown tab's
@@ -62,6 +72,10 @@ MapChrome mapChromeFor(const Layout& L, bool selected, bool tabsHidden) {
   const int16_t shownX = (int16_t)(w - kMapTabW);
   c.zoomOutShown = Rect{shownX, c.zoomOut.y, kMapTabW, tabH};
   c.zoomInShown = Rect{shownX, c.zoomIn.y, kMapTabW, tabH};
+  // EST-S517-size: the ghost + / - tap zones (hidden state) are kTapMin wide too, at the same
+  // centres. The 6 px sliver is checked FIRST in mapHitAt, so it still wins its own pixels.
+  c.zoomInShownTap = tapRectAround(c.zoomInShown, Rect{0, c.zoomInShown.y, w, tabH});
+  c.zoomOutShownTap = tapRectAround(c.zoomOutShown, Rect{0, c.zoomOutShown.y, w, tabH});
 
   // EST-374: the tucked bottom bar's strip: the bar's own top rows, on the screen's floor.
   c.barStrip = Rect{0, (int16_t)(L.height - kMapBarStripH), w, kMapBarStripH};
@@ -138,8 +152,12 @@ MapHit mapHitAt(const MapChrome& c, const MapMarker* markers, int count, int x, 
   // tap on one brings both groups back (the visible thing wins over what is under it).
   MapTab tabs[kMapTabCount];
   mapTabRects(c, tabs);
+  // EST-S517-size: the DRAWN rectangles answer where the eye sees them; around each one the finger
+  // target is kTapMin wide (mapChromeFor built them). Hidden, the target IS the 6 px sliver.
+  const Rect* tapRects[kMapTabCount] = {&c.zoomOutTap, &c.zoomInTap, &c.lockTap, &c.tracesTap,
+                                        &c.namesTap};
   for (int i = 0; i < kMapTabCount; ++i) {
-    if (!tabs[i].rect.contains(x, y)) continue;
+    if (!tabs[i].rect.contains(x, y) && !tapRects[i]->contains(x, y)) continue;
     hit.kind = c.tabsHidden ? MapHitKind::TabsToggle : tabs[i].kind;
     return hit;
   }
@@ -168,8 +186,8 @@ MapHit mapHitAt(const MapChrome& c, const MapMarker* markers, int count, int x, 
   // EST-416: hidden, the REST of each ghost zone still zooms, where no visible glyph and no marker
   // is under the finger. Shown, these zones do not exist (the tab itself answered above).
   if (c.tabsHidden) {
-    if (c.zoomInShown.contains(x, y)) { hit.kind = MapHitKind::ZoomIn; return hit; }
-    if (c.zoomOutShown.contains(x, y)) { hit.kind = MapHitKind::ZoomOut; return hit; }
+    if (c.zoomInShownTap.contains(x, y)) { hit.kind = MapHitKind::ZoomIn; return hit; }
+    if (c.zoomOutShownTap.contains(x, y)) { hit.kind = MapHitKind::ZoomOut; return hit; }
   }
   if (c.view.contains(x, y)) { hit.kind = MapHitKind::Map; return hit; }
   return hit;

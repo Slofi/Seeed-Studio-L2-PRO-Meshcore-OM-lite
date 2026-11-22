@@ -36,6 +36,47 @@ struct Rect {
   }
 };
 
+// EST-S517-size: ONE rule for a finger target that is larger than what is drawn. `drawn` stays the
+// drawing's rectangle; the returned rect is what the hit test and the pressed tint use. It is at
+// least kTapMin in both axes, centred on the drawn control, then shifted inside `bounds` (the
+// screen, a row band, a bar) so a control at an edge keeps its margin on the side that has room.
+// `limitL`/`limitR`/`limitT`/`limitB` are the neighbours' own drawn edges: the margin stops there,
+// so two small keys can each grow to kTapMin and their tap rectangles still never overlap (the host
+// test walks every pair). If a limit is closer than kTapMin the target is the room that is left:
+// kTapMin is a floor the SCREEN allows, never a right to steal a neighbour's pixels.
+constexpr Rect tapRectAround(const Rect& drawn, const Rect& bounds, int16_t limitL = -32768,
+                             int16_t limitR = 32767, int16_t limitT = -32768,
+                             int16_t limitB = 32767) {
+  if (drawn.empty() || bounds.empty()) return Rect{};
+  int w = drawn.w < kTapMin ? kTapMin : drawn.w;
+  int h = drawn.h < kTapMin ? kTapMin : drawn.h;
+  if (w > bounds.w) w = bounds.w;
+  if (h > bounds.h) h = bounds.h;
+  int x = (int)drawn.x + (drawn.w - w) / 2;
+  int y = (int)drawn.y + (drawn.h - h) / 2;
+  // Centre first, then move inside the bounds and away from the neighbours. The order matters at a
+  // screen edge: a control on the floor shifts up rather than growing past it.
+  if (x < bounds.x) x = bounds.x;
+  if (x + w > bounds.right()) x = bounds.right() - w;
+  if (y < bounds.y) y = bounds.y;
+  if (y + h > bounds.bottom()) y = bounds.bottom() - h;
+  if (x < limitL) x = limitL;
+  if (x + w > limitR) x = limitR - w;
+  if (y < limitT) y = limitT;
+  if (y + h > limitB) y = limitB - h;
+  if (limitR - limitL < w) {
+    x = limitL;
+    w = limitR - limitL;
+  }
+  if (limitB - limitT < h) {
+    y = limitT;
+    h = limitB - limitT;
+  }
+  if (w < 1) w = 1;
+  if (h < 1) h = 1;
+  return Rect{(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h};
+}
+
 // Touch controllers may report a coordinate on or past the panel edge (the GT911 at the very bottom
 // has been seen to report 239 or more after rotation). Clamp into the screen before any hit test, so
 // a finger on the last pixel row is still a finger on the bottom key, not "outside".
@@ -164,6 +205,12 @@ struct Layout {
                 (int16_t)(status.y + (status.h - kGearSize) / 2), kGearSize, kGearSize};
   }
 
+  // EST-S517-size: the gear and the fault mark are DRAWN 13 and 11 px; these are their finger
+  // targets. kTapMin wide, and as tall as the status bar itself: the bar is the limit, because a
+  // 30 px tall target would reach down into the Nodes header's own search slot (and the bar is the
+  // only thing there). The tap is the pressed look, so the plate is 30 x 22, not the 13 px mask.
+  constexpr Rect gearTap() const { return tapRectAround(gear(), status); }
+
   // The radio-fault mark's slot, right after the clock on the left. The clock is always five mono
   // glyphs, so this rectangle is fixed and the same one draws and answers the tap. When there is no
   // fault nothing is drawn there and the tap does nothing.
@@ -172,6 +219,7 @@ struct Layout {
                 (int16_t)(status.y + (status.h - kStatusIconFault) / 2),
                 kStatusIconFault, kStatusIconFault};
   }
+  constexpr Rect radioFaultTap() const { return tapRectAround(radioFault(), status); }
 };
 
 // EST-414: ONE give-and-snap rule for every vertical list. EST-400 wrote it for the Info page

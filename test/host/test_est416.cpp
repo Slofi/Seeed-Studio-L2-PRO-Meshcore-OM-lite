@@ -83,8 +83,15 @@ static void testShownTopLayerWins() {
     const MapHit h = mapHitAt(c, &m, 1, x, y);
     CHECK(h.kind == tabs[i].kind);
     CHECK(h.kind != MapHitKind::Marker);
+    // EST-S517-size: the pressed plate is the tab's kTapMin finger target, which contains the
+    // drawing (the drawn rect is 25 px wide).
+    const Rect tapRect = i == 0 ? c.zoomOutTap
+                                : (i == 1 ? c.zoomInTap
+                                          : (i == 2 ? c.lockTap
+                                                    : (i == 3 ? c.tracesTap : c.namesTap)));
     const PressTarget t = pressTargetForMap(c, &m, 1, x, y);
-    CHECK(t.valid() && sameRect(t.rect, tabs[i].rect));
+    CHECK(t.valid() && sameRect(t.rect, tapRect));
+    CHECK(tapRect.contains(tabs[i].rect.x, tabs[i].rect.y));
   }
   // The "-" tab is the ticket's own case: a marker on it answers ZoomOut, not Marker.
   {
@@ -115,7 +122,8 @@ static void testShownTopLayerWins() {
     CHECK(mapHitAt(c, &m, 1, 120, 120).kind == MapHitKind::Marker);
     CHECK(mapHitAt(c, &m, 1, 120, 120).marker == 0);
     CHECK(mapHitAt(c, &m, 1, 150, 150).kind == MapHitKind::Map);   // 42 px away: the plain map
-    const int x = c.names.x - 2;
+    // EST-S517-size: 2 px left of the TAP rect (the target is 30 px wide, the drawing 25).
+    const int x = c.namesTap.x - 2;
     const int y = c.names.y + c.names.h / 2;
     const MapMarker near = markerAt(x, y);
     CHECK(mapHitAt(c, &near, 1, x, y).kind == MapHitKind::Marker);
@@ -134,7 +142,7 @@ static void testHiddenGhostGlyphs() {
   const Rect inGlyph = mapZoomGlyphRect(in);
   const Rect outGlyph = mapZoomGlyphRect(out);
 
-  // The glyph box is a small box inside the 25 x 31 ghost zone, centred on the same point the
+  // The glyph box is a small box inside the 25 x 30 ghost zone, centred on the same point the
   // drawing puts the character (drawZoomGlyph uses the box's centre), and it covers the glyph's ink
   // (the "+" is 12 px wide, so 6 px each side of that centre).
   CHECK(inGlyph.w == kMapTabIconW && inGlyph.h == kMapTabIconW);
@@ -152,18 +160,18 @@ static void testHiddenGhostGlyphs() {
     const MapMarker m = markerAt(x, y);
     CHECK(mapHitAt(c, &m, 1, x, y).kind == MapHitKind::ZoomIn);
     const PressTarget t = pressTargetForMap(c, &m, 1, x, y);
-    CHECK(t.valid() && sameRect(t.rect, c.zoomInShown));
+    CHECK(t.valid() && sameRect(t.rect, c.zoomInShownTap));
 
     const int ox = outGlyph.x + outGlyph.w / 2;
     const int oy = outGlyph.y + outGlyph.h / 2;
     const MapMarker om = markerAt(ox, oy);
     CHECK(mapHitAt(c, &om, 1, ox, oy).kind == MapHitKind::ZoomOut);
     const PressTarget ot = pressTargetForMap(c, &om, 1, ox, oy);
-    CHECK(ot.valid() && sameRect(ot.rect, c.zoomOutShown));
+    CHECK(ot.valid() && sameRect(ot.rect, c.zoomOutShownTap));
   }
 
   // A marker elsewhere in a ghost zone DOES win (the old behaviour, kept where it is right): left of
-  // the glyph box and above it, both still inside the 25 x 31 zone. With no marker those same pixels
+  // the glyph box and above it, both still inside the 25 x 30 zone. With no marker those same pixels
   // still zoom, so the ghost zone is not lost.
   const int outsideX[2] = {(int)(in.x + 1), (int)(in.x + in.w / 2)};
   const int outsideY[2] = {(int)(in.y + in.h / 2), (int)(in.y + 1)};

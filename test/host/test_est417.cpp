@@ -138,18 +138,20 @@ static void testTabStep() {
 static void testKeyScroll() {
   // Each list's own row height, one press each way: exactly that many pixels, and NEVER the 10 px of
   // give a finger gets (a key has no fingertip).
-  CHECK(om::ui::kRowH == 30);
-  CHECK(om::ui::kSelRowH == 30);
+  // EST-S517-size: the lists, the settings rows, the chat selector and the RPTR page are all kRowH
+  // (36) now; the Info page keeps its own 20 px rows.
+  CHECK(om::ui::kRowH == 36);
+  CHECK(om::ui::kSelRowH == om::ui::kRowH);
   CHECK(om::ui::kNodeInfoRowH == 20);
   CHECK(om::ui::kRptrRowH == 36);
-  CHECK(om::ui::kRptrPageRowH == 30);
-  CHECK(keyScroll(0, 1, om::ui::kRowH, 200) == 30);
-  CHECK(keyScroll(30, 1, om::ui::kRowH, 200) == 60);
-  CHECK(keyScroll(60, -1, om::ui::kRowH, 200) == 30);
+  CHECK(om::ui::kRptrPageRowH == om::ui::kRowH);
+  CHECK(keyScroll(0, 1, om::ui::kRowH, 200) == 36);
+  CHECK(keyScroll(36, 1, om::ui::kRowH, 200) == 72);
+  CHECK(keyScroll(72, -1, om::ui::kRowH, 200) == 36);
   CHECK(keyScroll(0, 1, om::ui::kNodeInfoRowH, 200) == 20);
   CHECK(keyScroll(0, 1, om::ui::kRptrRowH, 200) == 36);
-  CHECK(keyScroll(0, 1, om::ui::kRptrPageRowH, 200) == 30);
-  CHECK(keyScroll(0, 1, om::ui::kSelRowH, 200) == 30);
+  CHECK(keyScroll(0, 1, om::ui::kRptrPageRowH, 200) == 36);
+  CHECK(keyScroll(0, 1, om::ui::kSelRowH, 200) == 36);
   // Clamped by listSnapScroll: dead stops at both ends, no stretch past either.
   CHECK(keyScroll(200, 1, om::ui::kRowH, 200) == 200);
   CHECK(keyScroll(0, -1, om::ui::kRowH, 200) == 0);

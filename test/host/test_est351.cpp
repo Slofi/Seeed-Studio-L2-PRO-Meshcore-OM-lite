@@ -63,13 +63,18 @@ static void testMapChrome() {
   CHECK(!c.traces.overlaps(c.lock));
   CHECK(!c.names.overlaps(c.traces));
   CHECK(c.names.y >= c.chipTap.bottom());
-  // EST-373/374: the tabs are 25 wide (the widest icon plus 4 px each side). EST-374 made them 31 tall
-  // (the chip's 26 px target above the top tab took the odd pixel). 2026-11-15 (S508): the 22 px status
-  // bar gives the canvas 4 px more, so the five equal tabs are 32.
+  // EST-373/374: the tabs are 25 wide (the widest icon plus 4 px each side). EST-S517-size: the
+  // chip's target is 30 x 30 and the 30 px tab bar leaves the five equal tabs 30 px tall; their TAP
+  // rectangles are kTapMin wide, grown to the left (the right edge is the screen edge).
   CHECK(c.names.w == kMapTabW && c.names.w == 25);
   CHECK(c.names.w == kMapTabIconW + 2 * kMapTabIconPad);
-  CHECK(c.names.h == 32);
+  CHECK(c.names.h == 30);
   CHECK(c.names.h > 24 && c.names.w > 24);   // still bigger than the old 24x24 key
+  CHECK(c.namesTap.w == kTapMin && c.namesTap.h == c.names.h);
+  CHECK(c.namesTap.contains(c.names.x, c.names.y) &&
+        c.namesTap.contains(c.names.right() - 1, c.names.bottom() - 1));
+  CHECK(c.namesTap.right() == c.names.right());
+  CHECK(!c.namesTap.overlaps(c.tracesTap));   // the five targets stay in their own bands
   CHECK(c.callout.empty());                   // nothing selected: no panel
 
   const MapChrome s = mapChromeFor(L, true);
@@ -95,9 +100,12 @@ static void testMapHit() {
                  c.names.y + c.names.h / 2).kind == MapHitKind::Names);
   // EST-372: the last pixel column is the tab; one pixel left of it is map.
   CHECK(mapHitAt(c, nullptr, 0, c.view.right() - 1, c.names.y + 1).kind == MapHitKind::Names);
-  CHECK(mapHitAt(c, nullptr, 0, c.names.x - 1, c.names.y + 1).kind == MapHitKind::Map);
+  // EST-S517-size: the finger target reaches kTapMin wide to the left of the drawn tab; one pixel
+  // past THAT is the map.
+  CHECK(mapHitAt(c, nullptr, 0, c.namesTap.x + 1, c.names.y + 1).kind == MapHitKind::Names);
+  CHECK(mapHitAt(c, nullptr, 0, c.namesTap.x - 1, c.names.y + 1).kind == MapHitKind::Map);
   // EST-374: the chip IS the hide/show key, in both states: the glyph, the chip and the whole
-  // 30 x 26 target answer it, and one pixel left of the target is the map.
+  // 30 x 30 target answer it, and one pixel left of the target is the map.
   CHECK(mapHitAt(c, nullptr, 0, c.chip.x + 2, c.chip.y + 2).kind == MapHitKind::TabsToggle);
   CHECK(mapHitAt(c, nullptr, 0, c.chevron.x + 1, c.chevron.y + 1).kind == MapHitKind::TabsToggle);
   CHECK(mapHitAt(c, nullptr, 0, c.chipTap.x, c.chipTap.y).kind == MapHitKind::TabsToggle);
@@ -235,8 +243,8 @@ static void testMapCredit() {
     const Rect cr = mapCreditRect(c, (int16_t)creditW);
     CHECK(cr.x == 6);
     CHECK(cr.right() == 144);
-    CHECK(cr.bottom() == 209);   // 215 (the tab bar's top) - 6
-    CHECK(cr.y == 199);
+    CHECK(cr.bottom() == 204);   // 210 (the 30 px tab bar's top) - 6
+    CHECK(cr.y == 194);
   }
 
   // A box too narrow for the key column: the rectangle is clamped, never drawn under a key.

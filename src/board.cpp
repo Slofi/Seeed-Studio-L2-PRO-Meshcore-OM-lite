@@ -10,6 +10,9 @@
 #include <SD_MMC.h>
 #include <Wire.h>
 #include <esp_system.h>   // EST-387: esp_reset_reason(), the one input of the GNSS reset decision
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <freertos/task.h>
 #include <lgfx/v1/panel/Panel_NV3031B.hpp>
 
 #include "diag_logic.h"   // EST-376: the FUSB302 register map `pmu probe` reads
@@ -19,6 +22,7 @@
 #include "gps_boot.h"        // EST-387: may this boot touch the GNSS reset line?
 #include "gps_mode.h"
 #include "gps_raw.h"     // EST-383: the `gps raw` diagnostic window
+#include "i2c_bus.h"     // EST-S517-touch: the one lock for I2C port 0
 #include "position.h"    // EST-387: the own position an aid frame may carry
 #include "sd_budget.h"   // EST-380: the SD open-file budget the mount limit is checked against
 #include "timekeeper.h"
@@ -29,6 +33,23 @@
 namespace om {
 namespace {
 
+// EST-S517-touch: one mutex for the whole of I2C port 0. It is created at the top of boardBegin,
+// before the first Wire transaction, and both the Wire users (this file and audio.cpp) and the
+// GT911 sample (lgfx::i2c) take it.
+SemaphoreHandle_t s_i2cBusMutex = nullptr;
+
+}  // namespace
+
+void i2cBusLock() {
+  if (s_i2cBusMutex != nullptr) xSemaphoreTake(s_i2cBusMutex, portMAX_DELAY);
+}
+
+void i2cBusUnlock() {
+  if (s_i2cBusMutex != nullptr) xSemaphoreGive(s_i2cBusMutex);
+}
+
+namespace {
+
 // ---------------------------------------------------------------------------- IO expander
 
 uint8_t s_output[2] = {0xFF, 0xFF};
@@ -36,6 +57,7 @@ uint8_t s_config[2] = {0xFF, 0xFF};
 bool s_expanderReady = false;
 
 bool readRegisters(uint8_t reg, uint8_t* data, size_t len) {
+  I2cBusGuard bus;
   Wire.beginTransmission(kExpanderAddr);
   Wire.write(reg);
   if (Wire.endTransmission(false) != 0) return false;
@@ -45,6 +67,7 @@ bool readRegisters(uint8_t reg, uint8_t* data, size_t len) {
 }
 
 bool writeRegisters(uint8_t reg, const uint8_t* data, size_t len) {
+  I2cBusGuard bus;
   Wire.beginTransmission(kExpanderAddr);
   Wire.write(reg);
   for (size_t i = 0; i < len; ++i) Wire.write(data[i]);
@@ -215,6 +238,7 @@ bool expanderBegin() {
 // The panel's backlight is an I2C LED driver at 0x2C. The register values are the vendor's
 // bring-up configuration (channel enables + PWM + latch); brightness is 0x18..0x1B.
 bool backlightWrite(uint8_t reg, uint8_t value) {
+  I2cBusGuard bus;
   Wire.beginTransmission(kBacklightAddr);
   Wire.write(reg);
   Wire.write(value);
@@ -496,25 +520,134 @@ uint8_t omFrameMeanLuma(int step) {
   return meanLumaFromSum(sum, count);
 }
 
-bool omTouch(uint16_t& x, uint16_t& y) {
-  if (!s_display.getTouch(&x, &y)) return false;
+namespace {
+
+// EST-S517-touch: 8 ms is the sampler period. The loop's blind window after a key is ~150 ms, so
+// this is about eighteen samples per window: a tap cannot start and end unseen, and a lift between
+// two presses is one full up event instead of a merge.
+constexpr uint32_t kTouchSampleMs = 8;
+constexpr uint32_t kTouchLogMs = 60000;
+
+TouchQueue s_touchQueue;
+portMUX_TYPE s_touchMux = portMUX_INITIALIZER_UNLOCKED;
+volatile bool s_touchSamplerOn = false;   // false before boardBegin and while the screen is off
+uint32_t s_touchStatsMs = 0;
+TaskHandle_t s_touchTask = nullptr;
+
+// The panel read itself: the one path both the sampler and the direct/live reads use. The bus lock
+// covers the whole GT911 exchange (LovyanGFX drives port 0 with lgfx::i2c, not Wire).
+bool readTouchPanel(uint16_t& x, uint16_t& y) {
+  uint16_t rx = 0, ry = 0;
+  bool down;
+  {
+    I2cBusGuard bus;
+    down = s_display.getTouch(&rx, &ry);
+  }
+  if (!down) return false;
   // The GT911 can report a point on or past the panel edge at the very bottom (239 or more after
   // rotation). Clamp before any hit test, so the last pixel rows still belong to the bottom key
   // (EST-338). Log the first clamp on a boot; it is the device evidence for the raw value.
   const int w = (int)s_display.width();
   const int h = (int)s_display.height();
-  int cx = (int)x, cy = (int)y;
+  int cx = (int)rx, cy = (int)ry;
   ui::clampTouchToScreen(cx, cy, w, h);
-  if (cx != (int)x || cy != (int)y) {
+  if (cx != (int)rx || cy != (int)ry) {
     static bool logged = false;
     if (!logged) {
-      Serial.printf("[touch] raw %u,%u -> %d,%d (clamped to %dx%d)\n", (unsigned)x, (unsigned)y,
+      Serial.printf("[touch] raw %u,%u -> %d,%d (clamped to %dx%d)\n", (unsigned)rx, (unsigned)ry,
                     cx, cy, w, h);
       logged = true;
     }
-    x = (uint16_t)cx;
-    y = (uint16_t)cy;
+    rx = (uint16_t)cx;
+    ry = (uint16_t)cy;
   }
+  x = rx;
+  y = ry;
+  return true;
+}
+
+void touchSamplerTask(void*) {
+  TickType_t lastWake = xTaskGetTickCount();
+  uint16_t lastX = 0, lastY = 0;
+  for (;;) {
+    if (s_touchSamplerOn) {
+      uint16_t x = lastX, y = lastY;
+      const bool down = readTouchPanel(x, y);
+      if (down) {
+        lastX = x;
+        lastY = y;
+      } else {
+        x = lastX;
+        y = lastY;
+      }
+      const uint32_t now = millis();
+      portENTER_CRITICAL(&s_touchMux);
+      s_touchQueue.sample(down, x, y, now);
+      portEXIT_CRITICAL(&s_touchMux);
+    }
+    // vTaskDelayUntil keeps the period when a busy bus or a long redraw makes one sample late.
+    vTaskDelayUntil(&lastWake, pdMS_TO_TICKS(kTouchSampleMs));
+  }
+}
+
+}  // namespace
+
+bool omTouch(uint16_t& x, uint16_t& y) {
+  // Before the sampler exists and while the panel is off, this is the old direct read; the idle poll
+  // needs exactly that to see the touch that wakes the screen.
+  if (!s_touchSamplerOn) return readTouchPanel(x, y);
+  bool down;
+  portENTER_CRITICAL(&s_touchMux);
+  down = s_touchQueue.next(x, y);
+  portEXIT_CRITICAL(&s_touchMux);
+  return down;
+}
+
+bool omTouchLive(uint16_t& x, uint16_t& y) { return readTouchPanel(x, y); }
+
+void omTouchSamplerBegin() {
+  if (s_touchTask != nullptr) return;
+  if (xTaskCreatePinnedToCore(touchSamplerTask, "om_touch", 3072, nullptr, 2, &s_touchTask, 0) !=
+      pdPASS) {
+    s_touchTask = nullptr;
+    s_touchSamplerOn = false;
+    Serial.println("[touch] sampler: task failed, reading the panel per pass");
+    return;
+  }
+  s_touchStatsMs = millis();
+  s_touchSamplerOn = true;
+  Serial.printf("[touch] sampler: %lu ms, queue %d, core 0\n", (unsigned long)kTouchSampleMs,
+                TouchRing::kCapacity);
+}
+
+void omTouchSamplerPause() {
+  s_touchSamplerOn = false;
+  portENTER_CRITICAL(&s_touchMux);
+  s_touchQueue.resetTo(false, 0, 0);
+  portEXIT_CRITICAL(&s_touchMux);
+}
+
+void omTouchSamplerResume(bool down, uint16_t x, uint16_t y) {
+  portENTER_CRITICAL(&s_touchMux);
+  s_touchQueue.resetTo(down, x, y);
+  portEXIT_CRITICAL(&s_touchMux);
+  s_touchStatsMs = millis();
+  s_touchSamplerOn = true;
+}
+
+void omTouchQueueReset(bool down, uint16_t x, uint16_t y) {
+  portENTER_CRITICAL(&s_touchMux);
+  s_touchQueue.resetTo(down, x, y);
+  portEXIT_CRITICAL(&s_touchMux);
+}
+
+bool omTouchTakeStats(TouchStats& out) {
+  const uint32_t now = millis();
+  if (now - s_touchStatsMs < kTouchLogMs) return false;
+  s_touchStatsMs = now;
+  portENTER_CRITICAL(&s_touchMux);
+  out = s_touchQueue.takeStats();
+  portEXIT_CRITICAL(&s_touchMux);
   return true;
 }
 
@@ -573,6 +706,7 @@ void i2cScan() {
   Serial.print("[i2c] found:");
   uint8_t n = 0;
   for (uint8_t addr = 1; addr < 127; ++addr) {
+    I2cBusGuard bus;
     Wire.beginTransmission(addr);
     if (Wire.endTransmission() == 0) {
       Serial.printf(" %02X", addr);
@@ -593,6 +727,7 @@ void i2cScan() {
 // the FUSB302 map instead (diag_logic.h holds the registers that are safe to read).
 static bool readByteAt(uint8_t addr, uint8_t reg, uint8_t* out) {
   if (out == nullptr) return false;
+  I2cBusGuard bus;
   Wire.beginTransmission(addr);
   Wire.write(reg);
   if (Wire.endTransmission(false) != 0) return false;
@@ -617,6 +752,11 @@ static void pmuProbe() {
 }
 
 bool boardBegin() {
+  // EST-S517-touch: before the first Wire transaction, so every Wire user and the GT911 read below
+  // share one lock. A failure here is not fatal to bring-up; it only leaves the two tasks unguarded,
+  // so say so instead of pretending.
+  s_i2cBusMutex = xSemaphoreCreateMutex();
+  if (s_i2cBusMutex == nullptr) Serial.println("[i2c] bus mutex FAILED");
   Wire.begin(kPinSda, kPinScl, 100000);
   delay(20);
   i2cScan();
@@ -652,6 +792,9 @@ bool boardBegin() {
   // talks to 0x22. Step 1 of the charging bolt: without it STATUS0's VBUSOK is dead and the battery
   // log's `vbus` column would say "no cable" forever. It never reports a bolt.
   usbPdPowerBegin();
+  // EST-S517-touch: the GT911 is up now (s_display.init() above), so the 8 ms sampler can start.
+  // Before this point every omTouch() read the panel directly, exactly as it always did.
+  omTouchSamplerBegin();
   return expander && light;
 }
 
@@ -755,14 +898,19 @@ static bool adsReadChannel(uint8_t channel, uint16_t* raw) {
   if (raw == nullptr || channel > 3 || !s_expanderReady) return false;
   if (!setOutput(kBitBatterySense, true)) return false;
   delay(5);
-  Wire.beginTransmission(0x48);
-  Wire.write(0x01);   // config
-  Wire.write((uint8_t)(0xC3 | (uint8_t)(channel << 4)));   // OS=1, MUX=AINn-GND, single shot
-  Wire.write(0x83);
-  bool ok = Wire.endTransmission() == 0;
+  bool ok;
+  {
+    I2cBusGuard bus;
+    Wire.beginTransmission(0x48);
+    Wire.write(0x01);   // config
+    Wire.write((uint8_t)(0xC3 | (uint8_t)(channel << 4)));   // OS=1, MUX=AINn-GND, single shot
+    Wire.write(0x83);
+    ok = Wire.endTransmission() == 0;
+  }
   uint16_t value = 0;
   if (ok) {
-    delay(12);
+    delay(12);   // the conversion; the bus is free here, the touch sampler keeps sampling
+    I2cBusGuard bus;
     Wire.beginTransmission(0x48);
     Wire.write(0x00);   // conversion
     if (Wire.endTransmission(false) == 0 && Wire.requestFrom(0x48, 2) == 2) {
@@ -832,6 +980,7 @@ void adcAuxProbe(AdcAux& out) {
 // byte) and exactly one byte is read back; no data byte is ever written here.
 bool usbPdReadRegister(uint8_t reg, uint8_t* out) {
   if (out == nullptr) return false;
+  I2cBusGuard bus;
   Wire.beginTransmission(diag::kUsbPdAddr);
   Wire.write(reg);
   if (Wire.endTransmission(false) != 0) return false;
@@ -845,6 +994,7 @@ bool usbPdReadRegister(uint8_t reg, uint8_t* out) {
 // transmission to this address writes POWER and nothing else. SWITCHES0 (0x02) must never be
 // written: its default pull-downs are what make the board a USB sink and let it charge.
 static bool usbPdWritePower(uint8_t value) {
+  I2cBusGuard bus;
   Wire.beginTransmission(diag::kUsbPdAddr);
   Wire.write(diag::kRegPower);   // 0x0B POWER
   Wire.write(value);             // read-back | PWR0 | PWR1 | PWR2 (diag_logic.h)

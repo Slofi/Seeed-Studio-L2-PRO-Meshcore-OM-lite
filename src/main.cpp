@@ -538,6 +538,10 @@ static void screenSleep(const char* why, bool fromTimer) {
   g_drag = false;
   g_acted = false;
   g_tap.reset();
+  // EST-S517-touch: stop sampling and drop anything queued, so a finger on the dark glass cannot
+  // replay as a tap on wake. omTouch() reads the panel directly again, which is what the idle poll
+  // (the touch wake path) needs.
+  om::omTouchSamplerPause();
   g_sleepPending = true;
   // EST-355: a screen change that is still running is abandoned; the fade-out below owns the light
   // from here and starts at whatever level the change had really reached.
@@ -560,7 +564,9 @@ static void screenWake(const char* why) {
   g_sleepByTimer = false;
   g_idle.onActivity(millis());   // a wake is the by-definition end of an idle stretch
   uint16_t tx = 0, ty = 0;
-  const bool downAtWake = om::omTouch(tx, ty);
+  // The gate asks "is a finger on the glass right now", so it must bypass the queue: consuming a
+  // queued edge here would steal the first pass's state (EST-S517-touch).
+  const bool downAtWake = om::omTouchLive(tx, ty);
   const uint32_t wakeMs = millis();
   if (g_sleepPending) {
     // Woken while the fade-out was still running: the panel never slept, so reverse the ramp from
@@ -568,6 +574,8 @@ static void screenWake(const char* why) {
     g_sleepPending = false;
     g_fade.start(wakeMs, g_fade.level(), om::kScreenBrightness, om::kFadeInMs);
     g_touchGate.onWake(wakeMs, downAtWake);
+    // The panel never slept, so sampling can start at once; the live reading seeds the queue.
+    om::omTouchSamplerResume(downAtWake, tx, ty);
     Serial.printf("[wake] screen on (%s, fade reversed at %d), %lums masked\n", why, g_fade.level(),
                   (unsigned long)om::TouchGate::kGateMs);
   } else {
@@ -583,6 +591,9 @@ static void screenWake(const char* why) {
     const uint32_t litMs = millis();
     g_fade.start(litMs, 0, om::kScreenBrightness, om::kFadeInMs);
     g_touchGate.onWake(litMs, downAtWake);
+    // Start sampling only now, after the sleep-out and the frame push: nothing that happened while
+    // the panel was coming up can replay as a press.
+    om::omTouchSamplerResume(downAtWake, tx, ty);
     Serial.printf("[wake] screen on (%s, %s at wake), %lums masked\n", why,
                   downAtWake ? "finger held" : "no finger",
                   (unsigned long)om::TouchGate::kGateMs);
@@ -3883,7 +3894,11 @@ static void screenChangeLoop() {
     // with the change's window). Reading the panel here is what tells that gate whether to latch.
     g_fade.reset((int)g_setBrightness);
     uint16_t tx = 0, ty = 0;
-    const bool downNow = om::omTouch(tx, ty);
+    // EST-S517-touch: the live panel, not the queue (the gate asks if a finger is down now), and the
+    // queue is dropped: a change owns the touch for its whole duration, as it always did, so nothing
+    // it swallowed may replay once it ends.
+    const bool downNow = om::omTouchLive(tx, ty);
+    om::omTouchQueueReset(downNow, tx, ty);
     g_touchGate.onWake(millis(), downNow, om::ui::kChangeGateMs);
   }
 }
@@ -5156,6 +5171,11 @@ void loop() {
           // began is a flick and not a tap: nothing under the finger changes. (S498: a gesture seen
           // only once IS a tap again, Filip's call.)
           handleTap(g_sx, g_sy, false);
+        } else if (g_drag) {
+          // EST-S517-touch: a release dropped because the gesture became a drag used to print
+          // nothing at all. One short line, coordinates only (rule 9, never message text).
+          Serial.printf("[tap] %d,%d ignored: drag (%d sample(s), last %d,%d)\n", (int)g_sx,
+                        (int)g_sy, g_tap.samples, g_tap.lastX, g_tap.lastY);
         } else if (!g_drag && !g_acted) {
           Serial.printf("[tap] %d,%d ignored: %d sample(s), last %d,%d (flick, not a tap)\n",
                         (int)g_sx, (int)g_sy, g_tap.samples, g_tap.lastX, g_tap.lastY);
@@ -5542,6 +5562,15 @@ void loop() {
     if (g_pressLatency.tick(millis(), &worstUs, &presses)) {
       Serial.printf("[press] latency worst=%lu ms over %lu presses in 60 s\n",
                     (unsigned long)(worstUs / 1000UL), (unsigned long)presses);
+    }
+  }
+  // EST-S517-touch: what the touch sampler did in the last minute. maxq is the deepest the 32-entry
+  // queue got; a non-zero overflows count means even 8 ms sampling and 32 slots could not keep up.
+  {
+    om::TouchStats ts;
+    if (om::omTouchTakeStats(ts)) {
+      Serial.printf("[touch] sampler samples=%lu maxq=%d overflows=%lu\n",
+                    (unsigned long)ts.samples, ts.maxDepth, (unsigned long)ts.overflows);
     }
   }
   // EST-399: the emoji Recent row's one NVS write goes out when the emoji page is gone (however it was

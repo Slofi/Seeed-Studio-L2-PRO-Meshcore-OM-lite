@@ -10,6 +10,7 @@
 #include <LovyanGFX.hpp>
 
 #include "gps_sky.h"
+#include "touch_queue.h"
 
 namespace om {
 
@@ -254,7 +255,29 @@ uint32_t omFrameLastPushUs();
 // (the draw + the overlay, not the SPI push). The loop attributes the difference to Draw.
 uint32_t omFrameLastComposeUs();
 // Touch always reads the real panel, never the frame buffer.
+//
+// EST-S517-touch: after boardBegin() the GT911 is sampled by a task every 8 ms and this returns the
+// NEXT queued state, oldest first (one state per call), or the last known state when the queue is
+// empty. A down/up pair that happened between two loop passes is therefore seen as two passes and
+// every existing tap rule works unchanged. Before the sampler starts, and while the screen is off,
+// it reads the panel directly as it always did.
 bool omTouch(uint16_t& x, uint16_t& y);
+
+// The live panel state, bypassing the queue: for the wake path and the end of a screen change, which
+// must not consume a queued event to ask "is a finger on the glass right now".
+bool omTouchLive(uint16_t& x, uint16_t& y);
+
+// Screen off: stop sampling and drop anything queued (a finger on the dark glass must not replay as
+// a tap on wake). omTouch then reads the panel directly again, which is what the idle poll needs.
+void omTouchSamplerPause();
+// Screen on: start from this live reading, then resume sampling. Called after the wake sequence, so
+// nothing that happened while the panel was coming up is replayed.
+void omTouchSamplerResume(bool down, uint16_t x, uint16_t y);
+// Drop the queue and seed it with this live state (the end of a screen change, which owns the touch
+// for its whole duration).
+void omTouchQueueReset(bool down, uint16_t x, uint16_t y);
+// True once per 60 s window, with that window's sampler numbers for the log line.
+bool omTouchTakeStats(TouchStats& out);
 
 // Screenshot support (tools/shot.py over USB). omFrameSize() is false when there is no frame buffer,
 // i.e. when the app is drawing straight to the panel and there is nothing to capture.

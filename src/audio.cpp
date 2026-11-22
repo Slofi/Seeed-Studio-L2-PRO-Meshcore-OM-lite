@@ -19,6 +19,7 @@
 #include <freertos/task.h>
 
 #include "board.h"
+#include "i2c_bus.h"   // EST-S517-touch: the codec is on I2C port 0, like the touch
 
 namespace om {
 namespace {
@@ -51,10 +52,14 @@ uint32_t s_played = 0;
 uint32_t s_dropped = 0;
 
 bool w(uint8_t reg, uint8_t val) {
-  Wire.beginTransmission(kAddr);
-  Wire.write(reg);
-  Wire.write(val);
-  const uint8_t err = Wire.endTransmission();
+  uint8_t err;
+  {
+    I2cBusGuard bus;
+    Wire.beginTransmission(kAddr);
+    Wire.write(reg);
+    Wire.write(val);
+    err = Wire.endTransmission();
+  }
   ++s_writes;
   if (err != 0) {
     ++s_writeFails;
@@ -225,12 +230,15 @@ void codecMute(bool mute) {
   static bool s_haveCache31 = false;
   static uint32_t s_muteReadFails = 0;
   uint8_t v = 0;
-  Wire.beginTransmission(kAddr);
-  Wire.write(0x31);
-  const bool readOk =
-      Wire.endTransmission(false) == 0 && Wire.requestFrom((int)kAddr, 1) == 1;
+  bool readOk;
+  {
+    I2cBusGuard bus;
+    Wire.beginTransmission(kAddr);
+    Wire.write(0x31);
+    readOk = Wire.endTransmission(false) == 0 && Wire.requestFrom((int)kAddr, 1) == 1;
+    if (readOk) v = (uint8_t)Wire.read();
+  }
   if (readOk) {
-    v = (uint8_t)Wire.read();
     s_cached31 = v;
     s_haveCache31 = true;
   } else {
@@ -254,8 +262,12 @@ bool audioBegin() {
   setAudioPa(false);
   delay(10);
   // The codec must answer at 0x18; the I2C scan already proved the bus, this proves the chip.
-  Wire.beginTransmission(kAddr);
-  const uint8_t probe = Wire.endTransmission();
+  uint8_t probe;
+  {
+    I2cBusGuard bus;
+    Wire.beginTransmission(kAddr);
+    probe = Wire.endTransmission();
+  }
   Serial.printf("[audio] codec probe: %s (err=%u)\n", probe == 0 ? "ack" : "NO ACK", probe);
   if (probe != 0) return false;
   const bool began = codecBegin();

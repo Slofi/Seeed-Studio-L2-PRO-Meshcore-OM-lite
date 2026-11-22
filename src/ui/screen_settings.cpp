@@ -17,6 +17,7 @@ KeyboardField settingsEditorField(SettingsEditor e) {
   switch (e) {
     case SettingsEditor::Base64: return KeyboardField::Base64Key;
     case SettingsEditor::WifiPass: return KeyboardField::WifiPassword;
+    case SettingsEditor::Region: return KeyboardField::RptrRegion;   // S509: one region-name rule
     default: return KeyboardField::NodeName;
   }
 }
@@ -290,7 +291,9 @@ void drawEditor(lgfx::LovyanGFX* d, const SettingsLayout& L, const SettingsView&
                          ? "Channel key, base64, 24 characters"
                          : (field == KeyboardField::WifiPassword
                                 ? "Wi-Fi password, 63 characters, dots"
-                                : "Name, MeshCore characters, 31 maximum");
+                                : (field == KeyboardField::RptrRegion
+                                       ? "Region, #tag characters, 30 maximum"
+                                       : "Name, MeshCore characters, 31 maximum"));
   drawTextLeft(d, FontRole::MonoMeta, kDimmer, kScreen, kSetPadX, L.body.y + 10, hint);
 
   d->fillRoundRect(g.sheet.x, g.sheet.y, g.sheet.w, g.sheet.h + kOskRadius, kOskRadius, kSheet);

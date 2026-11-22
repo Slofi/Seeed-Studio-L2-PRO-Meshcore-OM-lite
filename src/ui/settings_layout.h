@@ -75,6 +75,9 @@ constexpr bool settingsTabFits(SettingsTab t, int16_t width) {
 enum class SetPage : uint8_t {
   GeneralRoot = 0, NodesRoot, ChatRoot, MapRoot, RptrRoot,
   Preset, PresetCustom, Hash, Node, NameEdit, Channels, Channel, ChanAdd, ChanKey,
+  // S509: the channel's Region / scope choice, and the region-name editor it opens. Two pages, not
+  // one: the choice page is a list with a dot (like Path hash), the editor is the shared keyboard.
+  ChanScope, ScopeEdit,
   Sound, SoundPicker, Wifi, WifiSaved, WifiPass, Bt, Time, TimeEdit,
   // EST-405: the screen auto-off time page, reached from General's DISPLAY section only while the
   // switch is on.

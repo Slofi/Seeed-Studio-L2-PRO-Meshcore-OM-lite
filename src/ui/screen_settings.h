@@ -21,11 +21,12 @@ namespace ui {
 // the s/c/z long press, no emoji. The old 10x4 letter grid and 13x5 base64 alphabet are gone.
 // EST-354 adds the Wi-Fi password: the same sheet with printable ASCII, 63 bytes, dots on the
 // draft line, and a show/hide key (Reveal) in the emoji key's place.
-enum class SettingsEditor : uint8_t { None = 0, Letters, Base64, WifiPass };
+enum class SettingsEditor : uint8_t { None = 0, Letters, Base64, WifiPass, Region };
 
 // The sheet field one editor means: a name (MeshCore's allowed characters and 31-byte limit), a
-// channel key (base64 alphabet, 24 bytes = a 16-byte secret with its "==" padding) or a Wi-Fi
-// passphrase (printable ASCII, 63 bytes).
+// channel key (base64 alphabet, 24 bytes = a 16-byte secret with its two '=' pad), a Wi-Fi
+// passphrase (printable ASCII, 63 bytes) or a region name (S509: MeshCore's RegionMap rule and 30
+// bytes, the SAME field the RPTR region editor uses).
 KeyboardField settingsEditorField(SettingsEditor editor);
 
 struct SettingsView {

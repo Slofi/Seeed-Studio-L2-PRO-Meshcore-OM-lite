@@ -99,7 +99,8 @@ BIN68="$(mktemp /tmp/om-lite-est418.XXXXXX)"
 BIN69="$(mktemp /tmp/om-lite-est421.XXXXXX)"
 BIN70="$(mktemp /tmp/om-lite-est422.XXXXXX)"
 BIN71="$(mktemp /tmp/om-lite-chat-redraw.XXXXXX)"
-trap 'rm -f "$BIN" "$BIN2" "$BIN3" "$BIN4" "$BIN5" "$BIN6" "$BIN7" "$BIN8" "$BIN9" "$BIN10" "$BIN11" "$BIN12" "$BIN13" "$BIN14" "$BIN15" "$BIN16" "$BIN17" "$BIN18" "$BIN19" "$BIN20" "$BIN21" "$BIN22" "$BIN23" "$BIN24" "$BIN25" "$BIN26" "$BIN27" "$BIN28" "$BIN29" "$BIN30" "$BIN31" "$BIN32" "$BIN33" "$BIN34" "$BIN35" "$BIN36" "$BIN37" "$BIN38" "$BIN39" "$BIN40" "$BIN41" "$BIN42" "$BIN43" "$BIN44" "$BIN45" "$BIN46" "$BIN47" "$BIN48" "$BIN49" "$BIN50" "$BIN51" "$BIN52" "$BIN53" "$BIN54" "$BIN55" "$BIN56" "$BIN57" "$BIN58" "$BIN59" "$BIN60" "$BIN61" "$BIN62" "$BIN63" "$BIN64" "$BIN65" "$BIN66" "$BIN67" "$BIN68" "$BIN69" "$BIN70" "$BIN71"' EXIT
+BIN72="$(mktemp /tmp/om-lite-s509.XXXXXX)"
+trap 'rm -f "$BIN" "$BIN2" "$BIN3" "$BIN4" "$BIN5" "$BIN6" "$BIN7" "$BIN8" "$BIN9" "$BIN10" "$BIN11" "$BIN12" "$BIN13" "$BIN14" "$BIN15" "$BIN16" "$BIN17" "$BIN18" "$BIN19" "$BIN20" "$BIN21" "$BIN22" "$BIN23" "$BIN24" "$BIN25" "$BIN26" "$BIN27" "$BIN28" "$BIN29" "$BIN30" "$BIN31" "$BIN32" "$BIN33" "$BIN34" "$BIN35" "$BIN36" "$BIN37" "$BIN38" "$BIN39" "$BIN40" "$BIN41" "$BIN42" "$BIN43" "$BIN44" "$BIN45" "$BIN46" "$BIN47" "$BIN48" "$BIN49" "$BIN50" "$BIN51" "$BIN52" "$BIN53" "$BIN54" "$BIN55" "$BIN56" "$BIN57" "$BIN58" "$BIN59" "$BIN60" "$BIN61" "$BIN62" "$BIN63" "$BIN64" "$BIN65" "$BIN66" "$BIN67" "$BIN68" "$BIN69" "$BIN70" "$BIN71" "$BIN72"' EXIT
 g++ -std=c++17 -Wall -Wextra -Werror -O2 -I ../../src test_layout.cpp -o "$BIN"
 "$BIN"
 # Migration (EST-340): identity bytes, the 16-byte -> 32-byte channel secret mapping, the
@@ -721,3 +722,15 @@ g++ -std=c++17 -Wall -Wextra -Werror -O2 -I ../../src test_est422.cpp -o "$BIN70
 "$BIN70"
 g++ -std=c++17 -Wall -Wextra -Werror -O2 -I ../../src test_chat_redraw.cpp -o "$BIN71"
 "$BIN71"
+
+# S509: the per-channel Region / scope. C++: the stored value -> mode (empty = Default, OverMesh's
+# "!none" = No scope, anything else = Region), the name canonicaliser ('#' dropped so "#si" and "si"
+# are one region, MeshCore's character rule, 30 characters, a leading '$' refused, nothing written on
+# a refusal), the resolution order (channel -> node default -> unscoped, with No scope beating a node
+# default) and the row texts. test_s509_wiring.py is the source half: the send path really builds the
+# transport codes, the record is keyed by the channel hash, and the Channel page's row, the choice
+# page and the region editor are wired.
+g++ -std=c++17 -Wall -Wextra -Werror -O2 -I ../../src test_s509_scope.cpp \
+  ../../src/ui/channel_scope.cpp -o "$BIN72"
+"$BIN72"
+python3 -B test_s509_wiring.py

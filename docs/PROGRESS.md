@@ -10151,6 +10151,13 @@ and "any text that is typed and the results number are cutting the lower search 
   the Nodes/Map screens; nothing was transmitted (no Send, no advert).
 - Rollback image of the tree before this session's changes:
   `~/backups/om-lite-2026-11-15-S508/firmware-baseline-before-S508.bin`.
+- **Pushed on Filip's word: `7a16614..915f9b5` on `main`** (30 files changed, +890/-147, author `Slofi`, one new file
+  `src/ui/nodes_search.h`). **How, because it matters for the next session:** the tree in
+  `Projects/pocket-mesh/firmware` on the Cyberdeck is **not a git worktree** (no `.git`), so the commit was made by
+  cloning the public repo to `/tmp/fw-repo`, rsyncing the tree over it and pushing over **SSH** (`git@github.com`,
+  the HTTPS remote has no stored credential here). The local tree is still repo-less: the next edit made on this
+  machine needs the same dance, or a proper clone with the working tree replaced. Rule 9 scanned before the push
+(no positions, keys, PINs or real node names in the diff; the handler test's node name is invented, `ALICE-3 (SI)`).
 
 ### Findings, not fixed (not in this ask)
 
@@ -10162,3 +10169,162 @@ and "any text that is typed and the results number are cutting the lower search 
 2. **The Settings/RPTR editor sheet's title line is dead**: `ui/screen_rptr.cpp` draws `editTitle` at
    `sheet.y + 8` and then fills the draft plate over it. It costs nothing (the field's own placeholder
    says what it is), so it was left alone.
+
+## S509 (2026-11-16, DeepSeek, TestBox): per-channel Region / scope (MeshCore flood scope)
+
+**The ask (Filip):** *"In settings for the channels, add Region / Scope setting. Look up what it is and
+how to implement it and go. For each channel separately."*
+
+### What a Region / scope actually is (read from the vendored source, not from memory)
+
+A MeshCore flood can carry a **transport scope**. The packet's route type becomes
+`ROUTE_TYPE_TRANSPORT_FLOOD` (0x00) and **two 16-bit transport codes sit between the header and the
+path** (`Packet::writeTo`/`readFrom`), so the frame carries 4 extra bytes. A repeater keeps a region map
+(`RegionMap`); for a hashtag region `#si` its key is **`sha256("#si")`'s first 16 bytes**
+(`getTransportKeysFor` -> `TransportKeyStore::getAutoKeyFor`) and the code on the wire is
+**`HMAC-SHA256(key, payload type || payload)`'s first 2 bytes**, with 0x0000/0xFFFF reserved
+(`TransportKey::calcTransportCode`). A repeater forwards a scoped flood **only when `codes[0]` matches a
+region it carries**, so a channel can be kept inside one region instead of crossing the whole mesh. The
+name is public (a `#tag`), so every node derives the same key with nothing exchanged.
+
+What a companion node can do with it in 1.18: **one device-global slot** — `CMD_SET_FLOOD_SCOPE_KEY`
+(54) sets a transient `send_scope` override or `send_unscoped`, and `_prefs.default_scope_name/key` is
+the persistent default. Per-channel scope is **not** modelled upstream (`// TODO: have per-channel
+send_scope`, `MyMesh.cpp`), so the table is ours.
+
+### The model (OverMesh's, the app Filip already knows — S470)
+
+- **Default** — follow the node's own default scope; unscoped when the node has none (the normal state
+  on this device, so Default currently means unscoped).
+- **No scope** — send unscoped even when the node has a default.
+- **Region** — send scoped to that `#tag` region.
+- One stored value per channel: `""` = Default, **`"!none"`** = No scope (the same sentinel OverMesh
+  stores), anything else = the region name. Selecting No scope therefore forgets the typed name, exactly
+  as the app does.
+
+### What was built
+
+- **`src/ui/channel_scope.h` / `.cpp` (new, plain C++):** `ScopeMode` + `scopeModeFor()`,
+  `scopeNameCanonical()` (a leading `#` is dropped because MeshCore hashes `#name` either way; 1..30
+  characters through MeshCore's own `regionNameChar()`; a leading `$` is **refused** because a private
+  region's key cannot be derived and MeshCore's store has no persistence for it; **nothing is written on
+  a refusal**), `scopePlanFor()` (channel -> node default -> unscoped) and the three row texts.
+- **`src/channels.cpp`:** `mcChannelScope()/mcChannelSetScope()` in NVS namespace `mcch`, key
+  **`s<hh>` keyed by the channel HASH and read back with the LIVE hash from MeshCore's table** — a
+  channel the phone added has no legacy secret here, so a hash taken from the legacy copy would find
+  nothing. An empty value **removes** the record; the setter returns whether the flash kept it.
+- **`src/mesh_link.cpp`:** one `sendChannelText()`. `BaseChatMesh::sendGroupMessage()` builds the exact
+  payload but sends through `MyMesh::sendFloodScoped(GroupChannel)`, which can only use the node-global
+  scope, so the payload is built here byte for byte (timestamp, `TXT_TYPE_PLAIN`, `"<name>: <text>"`) and
+  sent through upstream's own `createGroupDatagram()` + `sendFlood(pkt, codes, ...)`; the key and the code
+  are upstream's `TransportKeyStore`/`TransportKey` too. A **node default** uses
+  `NodePrefs::default_scope_key` (a private `$` default's key cannot be re-derived from its name) and
+  falls back to unscoped when it is null. The log line is `[mc] send -> 1 scope=region|none|unscoped`
+  (rule 9: the mode, never the name or the text).
+- **`src/main.cpp` + `ui/settings_*`:** the Channel page's **"Region / scope"** row (value = the
+  SETTING), then one page with **Default / No scope / Region** and two notes. **The Region row IS the typed
+  field** (Filip, same session: *"also make it possible to manually type in the region, not just
+  presets"* — there is no list at all, so the row opens the keyboard, pre-filled with the current name,
+  and says "type a name" until there is one). The editor is the **shared keyboard sheet with
+  `KeyboardField::RptrRegion`** (the same 30-character MeshCore rule as the RPTR region editor). Saving a
+  name also selects Region, so there is no state where Region is chosen but sends unscoped; an empty name
+  clears it; a refused name writes nothing and leaves the sheet open; a failed NVS write toasts "Scope not
+  saved".
+
+### Behaviour change worth naming
+
+Glass sends no longer pass through the device-global `send_scope` slot, so a channel set to **No scope
+stays unscoped** even while another tool (OverMesh, the phone app) holds a scope on the node — this is
+what "per channel" means, and it removes a leak OverMesh itself already guards against. **Limit, on
+purpose:** a channel text the PHONE sends over BLE still goes through `MyMesh`'s own handler and
+therefore the device-global scope; the phone app has its own scope control.
+
+### Proof
+
+- **Host:** new `test_s509_scope.cpp` (modes incl. `constexpr`, canonicalisation incl. the refusals and
+  the 30/31 boundary, resolution order with *No scope beating a node default*, corrupt-record fallback,
+  row texts) and `test_s509_wiring.py` (the send path really builds codes, the record is keyed by the hash
+  and read with the live one, the row/page/editor are wired). `sh test/host/run.sh` -> **exit 0, 72
+  compiled suites + 30 source checks**; the wiring test earned its keep immediately by failing on the
+  `void` -> `bool` setter change.
+- **Build:** `pio run -e om_lite_l2` exit 0, RAM **161,248 B** (49.2 %, unchanged), flash **3,009,129 B**
+  (45.9 %, **+2,128** on S508's 3,007,001), `firmware.bin` 3,009,488 B, md5 `c1556fef…`, sha256
+  `3f12c8cd…dc307b` (saved in `~/backups/om-lite-2026-11-16-S509/`).
+- **On the glass** (`tools/shot.py` + `tools/cmd.py tap`), two rounds: the row on the Channel page, the
+  choice page with the dot, the editor with "si" typed and **Set** -> Region `#si` + toast "Scope set", the
+  row back on the Channel page reading `#si`, **gone through a full OTA reboot and still `#si`**
+  (persistence), then Default again. After the row became the field: **one tap on Region opens the
+  keyboard** ("type a name" before, `#nnm` after an invented name, and reopening it comes back
+  pre-filled with `#nnm`), the toast "Scope set" lands on the page, and Default is one tap away. The three modes are proven by the device log: `scope=region` (with `#si`),
+  `scope=none` (No scope), `scope=unscoped` (Default). The hint line was corrected in the same round
+  ("Region, #tag characters, 30 maximum" — it had said 31 for every letters field).
+- All sends were on the **Don't Panic** channel (the standing S508 rule); the channel was left on
+  **Default**, as found.
+
+### Testing gotcha that cost time (worth knowing for the next device run)
+
+The screen **sleeps** on this unit (auto-off), and while it is off a `tools/shot.py` PNG returns the
+**last frame before the sleep** and an injected `tools/cmd.py tap` is **swallowed** — the clock in the
+status bar stops, which is the tell. `python3 tools/cmd.py key wake` restores it (`tap` does not).
+`notify test ...` answers `skip(screen-off)`, which is the explicit proof of the state.
+
+### Not done / open
+
+1. **Delivery inside a region is unproven**: no second node in `#si` was available, so the scoped frame's
+   effect is proven by the code path, the log and the host tests, not by an answer from a peer.
+2. **The region list is typed, not picked.** MeshCore's companion has no region-list command; the device
+   already reads a repeater's regions anonymously (`rptr regions`) and could offer them one day.
+3. **Case matters** (`#SI` != `#si`): the canonicaliser keeps the case because MeshCore hashes what is
+   typed. A lowercase normalisation would need Filip's word (hashtag CHANNELS are lowercased elsewhere in
+   this firmware, regions are not).
+4. **A region name longer than ~15 characters overlaps the row's label**: the Channel page's chevron row
+   reserves 100 px for its value, and the choice page's value cell is 24 bytes, so a 30-character name is
+   cut there (the editor and the "Region name" row carry the whole name). Real names (`si`, `si-lj`) fit;
+   an ellipsis would need a row layout change, not a one-liner.
+5. Nothing is committed: the tree is a git worktree at `7a16614` with `origin/main` at `915f9b5` (S508),
+   and the S509 files are uncommitted/untracked.
+6. **Found in the self-sweep after the flash and fixed in the same session:** `Preferences::remove()`
+   answers NOT_FOUND for a key that never existed, so tapping "Default" on a channel that never had a scope
+   would have toasted "Scope not saved" while doing exactly the right thing. `mcChannelSetScope` now treats
+   "nothing stored" as the same state as Default (no erase needed).
+
+## S510 (2026-11-16, DeepSeek, TestBox): "the MSG dot won't clear and my history is gone" was the card
+
+**Ask (Filip, at the desk, device on USB):** *"now in the Chat, the 'new MSG' notification dot and number don't go away
+when I switch to that channel.. And my MSG history is gone.."*
+
+1. **Read off the device, not guessed.** `tools/cmd.py status` → `history=off hist_bytes=0 hist_chats=0
+   hist_records=0`. `tools/cmd.py chats` → `card=-1` on all five channels, `shown=0`, `MISMATCH` on two of them
+   (Don't Panic and #slovenia, each `unread=1`), and `open_ms` around 0.27 ms (the open found nothing to read).
+   A screenshot confirmed the glass: the open channel's own header showed `1 ●`, the Chat tab `2`, and the band
+   only the two messages from that boot.
+2. **One cause, two symptoms.** `board::sdMount()` runs once, in `setup()`, and only when `sdPresent()` is true; a
+   card that was out, or reseated while the app ran, leaves `g_sdOk` false for the rest of the boot. `history::begin()`
+   then found neither volume and stayed `ready_ = false`. With no store: nothing is loaded from the card (the
+   history is there, it is just never read), **and** `markOpenChatRead()` (main.cpp:1047) can never mark read,
+   because it marks read *through the newest stored message id* and every RAM message carries `logId = 0`
+   (`appendMsg` returned 0). The RAM counter rises on each arrival (`mesh_link.cpp`'s unread table) and has no
+   other path down, so the dot and number are permanent. The SPIFFS fallback did **not** take over even though
+   contacts load from SPIFFS fine; why its `mount()` refused is unverified (no card-less boot log was captured).
+3. **The cure was the card, not code.** Filip reseated the microSD and power-cycled. Captured boot log (a 100 s
+   serial reader across the power cycle, since the boot lines print once and the app has no `reboot` command):
+   ```
+   [sd] present: yes
+   [sd] open-file budget 18 = map 1 + overlays 4 + history 4 + power log 1 + transient 6 + margin 2
+   [sd] mount: ok
+   [sd] tiles.pack 945 MB
+   [hist] working memory 25472 B in PSRAM (queue 4864, window 4096, scan 9216, offs 512, summaries 6784)
+   [hist] store sd, 2048 KB/chat, 65536 KB total, 6 chats, 45 KB used
+   [hist] restored 126 channel message(s), 4 DM message(s) from the card
+   ```
+   Afterwards: `history=sd hist_bytes=46866 hist_chats=6`; `chats` → `unread=0` on all six, `mismatches=0`.
+4. **Cost of the fault:** the two messages received while the card was out existed only in RAM and are gone.
+   Don't Panic's newest stored message is still S509's `s509 back to default` (id 272).
+5. **No code changed.** Filip closed it with *"no, nevermind, now it all works again :)"*. Recorded for the next
+   session, on the project card's `Next` line, as one batch if he ever wants it: clear unread on open when the
+   store is not ready, retry the mount from the loop when `sdPresent()` turns true, one honest on-screen notice
+   when history is unavailable, and why the SPIFFS fallback refused.
+6. **Trap to keep:** before believing any chat bug on this device, run `status` (must say `history=sd`) and
+   `chats` (must not print `card=-1` or `MISMATCH`). Alive in `tools/shot.py` and `cmd.py` without the card, the
+   screen simply looks like a chat that lost its memory. Nothing was committed; the tree is still the same
+   worktree at `7a16614` with S508's and S509's files uncommitted.

@@ -33,6 +33,7 @@
 // is compiled on its own and never sees MyMesh.h.
 #include "MyMesh.h"
 #include <helpers/BaseChatMesh.h>
+#include <helpers/TransportKeyStore.h>   // S509: the region key/code, MeshCore's own derivation
 
 #include "DataStore.h"
 #include "clock_keep.h"   // EST-403: save the epoch before the crash guard's restart
@@ -53,6 +54,7 @@
 #include "timekeeper.h"
 #include "ui/dm_delivery.h"
 #include "ui/dm_ring.h"
+#include "ui/channel_scope.h"   // S509: the per-channel Region / scope model
 #include "ui/new_node.h"
 #include "ui/node_menu.h"
 
@@ -1168,6 +1170,8 @@ bool meshLinkReady() { return s_ready; }
 const char* meshLinkLastMessage() { return s_lastText; }
 int meshLinkLastChannel() { return s_lastChannel; }
 const char* meshNodeName() { return the_mesh.getNodeName(); }
+
+const char* meshNodeDefaultScope() { return the_mesh.getNodePrefs()->default_scope_name; }
 
 uint8_t meshPathHashBytes() {
   const uint8_t mode = the_mesh.getNodePrefs()->path_hash_mode;
@@ -2577,6 +2581,59 @@ void meshPhoneDmSent(const uint8_t* prefix, uint8_t prefixLen, const char* text)
                 (unsigned)strlen(m.text));
 }
 
+// S509: ONE channel-text send, with the channel's Region / scope applied as MeshCore's transport
+// codes. BaseChatMesh::sendGroupMessage() builds this exact payload but sends it through
+// MyMesh::sendFloodScoped(GroupChannel), whose scope can only be the node-global send_scope/default
+// (`// TODO: have per-channel send_scope`, MyMesh.cpp 1.18). So the payload is built here instead,
+// byte for byte as that function builds it (timestamp, TXT_TYPE_PLAIN, "<name>: <text>"), and the
+// send goes through upstream's own createGroupDatagram()/sendFlood(); only the CHOICE of transport
+// codes is ours. `plan` is the channel setting already resolved (ui/channel_scope.h).
+static bool sendChannelText(mesh::GroupChannel& channel, const char* text, int text_len,
+                            const om::ui::ScopePlan& plan) {
+  const uint32_t ts = meshNow();
+  uint8_t temp[5 + MAX_TEXT_LEN + 32];
+  memcpy(temp, &ts, 4);   // mostly an extra blob to help make packet_hash unique
+  temp[4] = 0;            // TXT_TYPE_PLAIN
+
+  snprintf((char*)&temp[5], sizeof(temp) - 5, "%s: ", the_mesh.getNodeName());
+  char* ep = strchr((char*)&temp[5], 0);
+  int prefix_len = (int)(ep - (char*)&temp[5]);
+  if (text_len + prefix_len > MAX_TEXT_LEN) text_len = MAX_TEXT_LEN - prefix_len;
+  memcpy(ep, text, (size_t)text_len);
+  ep[text_len] = 0;
+
+  // The key: a #tag region's is sha256("#name")'s first 16 bytes, MeshCore's own derivation through
+  // its own helper (RegionMap::getTransportKeysFor -> TransportKeyStore::getAutoKeyFor). A node
+  // default uses the key stored NEXT TO its name (a private '$' default's key cannot be re-derived
+  // from the name), and falls back to unscoped when the node carries no key.
+  TransportKey scope{};
+  bool scoped = false;
+  if (plan.region[0] != 0) {
+    if (plan.inheritsDefault) {
+      memcpy(scope.key, the_mesh.getNodePrefs()->default_scope_key, sizeof(scope.key));
+    } else {
+      TransportKeyStore publicKeys;   // a hashtag region's key needs no keystore
+      char tag[om::ui::kScopeNameMax + 2];
+      snprintf(tag, sizeof(tag), "#%s", plan.region);
+      publicKeys.getAutoKeyFor(0, tag, scope);
+    }
+    scoped = !scope.isNull();
+  }
+
+  mesh::Packet* pkt = the_mesh.createGroupDatagram(PAYLOAD_TYPE_GRP_TXT, channel, temp,
+                                                  (size_t)(5 + prefix_len + text_len));
+  if (pkt == nullptr) return false;
+  if (scoped) {
+    // codes[0] is this scope ("the region this flood belongs to"); codes[1] is 0: we carry no home
+    // region, exactly what upstream's sendFloodScoped() puts there (it is a REVISIT upstream too).
+    uint16_t codes[2] = {scope.calcTransportCode(pkt), 0};
+    the_mesh.sendFlood(pkt, codes, 0, meshPathHashBytes());
+  } else {
+    the_mesh.sendFlood(pkt, 0, meshPathHashBytes());
+  }
+  return true;
+}
+
 bool meshLinkSend(int channelIdx, const char* text) {
   Serial.printf("[mc] send ch%d ready=%d\n", channelIdx, (int)s_ready);
   if (!s_ready || text == nullptr || *text == 0) return false;
@@ -2592,13 +2649,21 @@ bool meshLinkSend(int channelIdx, const char* text) {
     Serial.println("[mc] send: no such channel");
     return false;
   }
+  // S509: the channel's Region / scope, resolved once per send (channel -> node default ->
+  // unscoped). It replaces the node-global override the library would have used: a channel set to
+  // "No scope" now stays unscoped even while another tool holds a scope on the node.
+  char storedScope[om::ui::kScopeNameMax + 1];
+  om::mcChannelScope(channelIdx, storedScope, sizeof(storedScope));
+  const om::ui::ScopePlan plan = om::ui::scopePlanFor(storedScope, meshNodeDefaultScope());
   // The own-send marker and the stored message must share one sequence: nextSeq() is what alloc()
   // will return (EST-344).
   tables.beginOwnSend(s_msgRing.nextSeq());
-  const bool ok = the_mesh.sendGroupMessage(meshNow(), cd.channel, the_mesh.getNodeName(), text,
-                                            (int)strlen(text));
+  const bool ok = sendChannelText(cd.channel, text, (int)strlen(text), plan);
   tables.endOwnSend(ok);
-  Serial.printf("[mc] sendGroupMessage -> %d\n", (int)ok);
+  // Rule 9: which mode and how many bytes, never the text and never the region's name.
+  Serial.printf("[mc] send -> %d scope=%s\n", (int)ok,
+                plan.mode == om::ui::ScopeMode::None ? "none"
+                : (plan.region[0] != 0 ? "region" : "unscoped"));
   if (ok) {
     const uint32_t seq = s_msgRing.alloc();
     Msg& m = s_msgs[SeqRing<kMsgRing>::slotOf(seq)];

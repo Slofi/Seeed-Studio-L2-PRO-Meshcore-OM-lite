@@ -55,6 +55,9 @@ enum SetAct : uint16_t {
   A_SoundError, A_SoundNew, A_SoundBatt,
   A_SoundTouch, A_SoundClick, A_SoundDnd, A_SoundWelcome, A_SoundPickUse,
   A_ChanAdd, A_ChanRename, A_ChanEnabled, A_ChanSound, A_ChanClear, A_ChanDelete,
+  // S509: the per-channel Region / scope. Three rows on the choice page, and the Region row IS the
+  // typed field (it opens the keyboard); all of them belong to the channel that opened the page.
+  A_ChanScope, A_ScopeDefault, A_ScopeNone, A_ScopeRegion,
   A_AddCreate, A_AddPrivate, A_AddPublic, A_AddHashtag,
   A_TimeManual, A_TimeApply,
   A_CustomOpen, A_CustomFreq, A_CustomBw, A_CustomSf, A_CustomCr, A_CustomApply,

@@ -164,6 +164,12 @@ bool meshNewNodeTake(char* nameOut, size_t nameCap, uint8_t* advTypeOut);
 // composer budget must read this, not a constant).
 const char* meshNodeName();
 
+// S509: the node's OWN default flood scope, NodePrefs::default_scope_name (what the phone app sets
+// with CMD_SET_DEFAULT_FLOOD_SCOPE). "" when the node has none, which is the normal state on this
+// device: the per-channel setting's "Default" then means unscoped. Read-only here on purpose: the
+// default belongs to whoever sets it (the app), the channel setting belongs to us.
+const char* meshNodeDefaultScope();
+
 // --- path hash size (every packet we SEND) ---------------------------------------------------------
 // MeshCore's NodePrefs::path_hash_mode (0 = 1B, 1 = 2B, 2 = 3B) is the single source now; it is
 // seeded from our old NVS "phs" at the migration and every MyMesh send reads it. The old NVS key is

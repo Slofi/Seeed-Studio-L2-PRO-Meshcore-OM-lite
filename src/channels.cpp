@@ -17,6 +17,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "ui/channel_scope.h"   // kScopeNameMax: the one region-name limit (S509)
+
 #if defined(OM_ENABLE_MESH)
 #include "mesh_link.h"
 #endif
@@ -50,6 +52,24 @@ bool s_enabled[kMaxChannels];
 bool s_muted[kMaxChannels];
 int s_count = 0;
 
+// S509: the channel's hash as the table holds it RIGHT NOW. The legacy store's own hash can only be
+// trusted for the slots it seeded; a channel the phone added has no secret here at all, so its scope
+// record must be found by MeshCore's hash, not by a zero secret's. False = no such channel.
+void ensureBegun();
+
+bool liveHash(int idx, uint8_t* out) {
+#if defined(OM_ENABLE_MESH)
+  if (idx < 0 || idx >= om::meshChannelCount()) return false;
+  *out = mcChannel(idx).hash;   // mcChannel() reads MyMesh's table
+  return true;
+#else
+  ensureBegun();                // forward declaration below
+  if (idx < 0 || idx >= s_count) return false;
+  *out = s_chan[idx].hash;
+  return true;
+#endif
+}
+
 // The tiny base64 codec, written here on purpose: the vendored base64.hpp is not header-only (its
 // functions are non-inline), and MeshCore already compiles one copy - including it twice fails at
 // link time. Sixteen bytes always encode to 24 characters with padding.
@@ -81,6 +101,8 @@ void writeSlot(int i) {
   s_prefs.putBool(key, s_muted[i]);
   snprintf(key, sizeof(key), "m%02x", s_chan[i].hash);
   s_prefs.putBool(key, s_muted[i]);
+  // The scope record (S509) is written only by mcChannelSetScope(), which has the LIVE hash; a slot
+  // rewrite here must not invent one from the legacy copy.
 }
 
 // The channel hash always comes from the secret, exactly as MeshCore computes it
@@ -132,6 +154,9 @@ void ensureBegun() {
       s_muted[i] = s_prefs.getBool(key, false);   // old per-index key, one release
       s_prefs.putBool(hashKey, s_muted[i]);       // remember the hash-keyed value from now on
     }
+    // S509: the scope is read on demand by its LIVE hash (mcChannelScope), never mirrored here: the
+    // legacy secret above is empty for a channel the phone added, and a hash taken from it would
+    // find nothing.
   }
 }
 
@@ -262,6 +287,40 @@ void mcChannelSetMuted(int idx, bool on) {
   ensureSlotLoaded(idx);
   s_muted[idx] = on;
   saveFlags(idx, mcChannel(idx).hash);
+}
+
+// S509: the flood scope. Both directions use the channel's LIVE hash, exactly like the mute, and an
+// EMPTY scope deletes the record so a channel can go back to Default and leave nothing behind.
+int mcChannelScope(int idx, char* out, size_t cap) {
+  if (out == nullptr || cap == 0) return 0;
+  out[0] = 0;
+  ensureBegun();
+  uint8_t hash = 0;
+  if (!liveHash(idx, &hash)) return 0;
+  char key[8];
+  snprintf(key, sizeof(key), "s%02x", hash);
+  if (!s_prefs.isKey(key)) return 0;
+  String value = s_prefs.getString(key, "");
+  snprintf(out, cap, "%s", value.c_str());
+  return (int)strlen(out);
+}
+
+bool mcChannelSetScope(int idx, const char* scope) {
+  ensureBegun();
+  uint8_t hash = 0;
+  if (!liveHash(idx, &hash)) return false;
+  char text[ui::kScopeNameMax + 1];
+  snprintf(text, sizeof(text), "%s", scope != nullptr ? scope : "");
+  char key[8];
+  snprintf(key, sizeof(key), "s%02x", hash);
+  // Settings must be able to say "not saved" instead of showing a scope the flash refused. An empty
+  // value means Default, and "there was nothing stored" is that same state, not a failure: NVS's
+  // erase answers NOT_FOUND for a key that never existed.
+  if (text[0] == 0) {
+    if (!s_prefs.isKey(key)) return true;   // already Default, nothing to remove
+    return s_prefs.remove(key);
+  }
+  return s_prefs.putString(key, text) > 0;
 }
 
 const uint8_t* mcPublicPsk() { return kPublicPsk; }

@@ -53,6 +53,16 @@ void mcChannelSetEnabled(int idx, bool on);
 bool mcChannelMuted(int idx);
 void mcChannelSetMuted(int idx, bool on);
 
+// S509: the channel's flood scope (Settings > Channel > Region / scope). `out` receives the stored
+// value: "" = Default (never set, follow the node's default scope), ui::kScopeNone = No scope (send
+// unscoped), anything else = that #tag region name. Persisted in NVS "mcch" keyed by the channel
+// HASH (s<hh>) exactly like the mute, so a phone-side reorder cannot move it, and read back by the
+// LIVE hash from MeshCore's table (a channel the phone added has no legacy secret to derive it
+// from). Applied per send in mesh_link.cpp. Like the mute, the record follows the channel's key, so
+// removing and re-joining the same channel keeps it.
+int mcChannelScope(int idx, char* out, size_t cap);
+bool mcChannelSetScope(int idx, const char* scope);   // "" removes the record (back to Default)
+
 // Add by key (refuses a key that is already present and returns that slot), remove by index.
 int mcChannelAdd(const char* name, const uint8_t secret[16]);
 bool mcChannelRemove(int idx);

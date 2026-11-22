@@ -52,6 +52,7 @@
 #include "wifi_link.h"
 #include "fonts.h"
 #include "ui/age.h"
+#include "ui/channel_scope.h"   // S509: the per-channel Region / scope model
 #include "ui/compose_text.h"
 #include "ui/dm_delivery.h"
 #include "ui/emoji.h"
@@ -1660,7 +1661,8 @@ static void setGo(SetPage p) {
   // EST-352: every door into a text editor opens the shared sheet on the letters page with shift
   // off, exactly the chat sheet's rule; the accented-letter hold starts clean. EST-354: the Wi-Fi
   // password also starts hidden and empty.
-  if (p == SetPage::NameEdit || p == SetPage::ChanKey || p == SetPage::WifiPass) {
+  if (p == SetPage::NameEdit || p == SetPage::ChanKey || p == SetPage::WifiPass ||
+      p == SetPage::ScopeEdit) {
     g_setEditNums = false;
     g_setEditShift = false;
     g_setEditReveal = false;
@@ -2125,12 +2127,59 @@ static void buildSettingsRows() {
              om::mcChannelEnabled(g_chanPage));
       setAdd(om::ui::SetRowKind::Toggle, A_ChanSound, "Sound", "ON",
              !om::mcChannelMuted(g_chanPage));
+      // S509: the channel's own send scope. The value is the SETTING (default / none / #region); the
+      // page behind it shows what Default resolves to, so the row never has to guess.
+      char scopeStored[om::ui::kScopeNameMax + 1], scopeVal[24];
+      om::mcChannelScope(g_chanPage, scopeStored, sizeof(scopeStored));
+      om::ui::scopeSettingText(scopeStored, scopeVal, sizeof(scopeVal));
+      setAdd(om::ui::SetRowKind::Chevron, A_ChanScope, "Region / scope", scopeVal);
       setAdd(om::ui::SetRowKind::Value, A_None, "Unread",
              om::meshUnread(g_chanPage) ? "new, clear below" : "none");
       setAdd(om::ui::SetRowKind::Button, A_ChanClear, "Clear messages");
       setAdd(om::ui::SetRowKind::Value, A_None, "Key", key);
       // EST-422: the same shared confirm sheet as every other delete.
       setAdd(om::ui::SetRowKind::Button, A_ChanDelete, "Delete channel", "", false, true);
+      break;
+    }
+
+    case SetPage::ChanScope: {
+      if (g_chanPage < 0 || g_chanPage >= om::mcChannelCount()) {
+        setBack();                  // the channel went away: back to the page that opened this
+        buildSettingsRows();
+        return;
+      }
+      char stored[om::ui::kScopeNameMax + 1];
+      om::mcChannelScope(g_chanPage, stored, sizeof(stored));
+      const om::ui::ScopeMode mode = om::ui::scopeModeFor(stored);
+      char def[24], region[24];
+      om::ui::scopeDefaultText(om::meshNodeDefaultScope(), def, sizeof(def));
+      // The Region row IS the typed field (S509, Filip: *"also make it possible to manually type in
+      // the region, not just presets"*): there is no list of names to pick from, so tapping it opens
+      // the keyboard and a name saved there selects the mode too. With no name yet the row says what
+      // to do instead of "not set".
+      if (mode == om::ui::ScopeMode::Region) {
+        om::ui::scopeRegionText(stored, region, sizeof(region));
+      } else {
+        snprintf(region, sizeof(region), "type a name");
+      }
+      snprintf(g_setTitle, sizeof(g_setTitle), "Region / scope");
+      setSection("SEND SCOPE");
+      setAdd(om::ui::SetRowKind::Check, A_ScopeDefault, "Default", def,
+             mode == om::ui::ScopeMode::Default);
+      setAdd(om::ui::SetRowKind::Check, A_ScopeNone, "No scope", "",
+             mode == om::ui::ScopeMode::None);
+      setAdd(om::ui::SetRowKind::Check, A_ScopeRegion, "Region", region,
+             mode == om::ui::ScopeMode::Region);
+      setAdd(om::ui::SetRowKind::Note, A_None, "Tap Region to type any #tag name;");
+      setAdd(om::ui::SetRowKind::Note, A_None, "repeaters without it drop the message.");
+      break;
+    }
+
+    case SetPage::ScopeEdit: {
+      snprintf(g_setTitle, sizeof(g_setTitle), "Region name");
+      g_setEditor = om::ui::SettingsEditor::Region;
+      g_setOkLabel = "Set";
+      snprintf(g_setEditText, sizeof(g_setEditText), "%s", g_editBuf);
       break;
     }
 
@@ -2900,6 +2949,28 @@ static void handleSettingsRow(uint16_t id) {
     case A_ChanSound:
       om::mcChannelSetMuted(g_chanPage, !om::mcChannelMuted(g_chanPage));
       break;
+    // S509: the channel's Region / scope. The three modes are the dots on the choice page; the
+    // region name is typed in the shared keyboard sheet and picking Region with no name opens it,
+    // because a mode with no name would silently send unscoped.
+    case A_ChanScope:
+      setGo(SetPage::ChanScope);
+      break;
+    case A_ScopeDefault:
+      if (!om::mcChannelSetScope(g_chanPage, "")) showToast("Scope not saved");
+      break;
+    case A_ScopeNone:
+      if (!om::mcChannelSetScope(g_chanPage, om::ui::kScopeNone)) showToast("Scope not saved");
+      break;
+    case A_ScopeRegion: {
+      // The row is the field: tapping it always opens the keyboard, on the current name when there is
+      // one, so a name can be corrected without hunting for a second row. Saving selects Region.
+      char cur[om::ui::kScopeNameMax + 1];
+      om::mcChannelScope(g_chanPage, cur, sizeof(cur));
+      const bool isRegion = om::ui::scopeModeFor(cur) == om::ui::ScopeMode::Region;
+      snprintf(g_editBuf, sizeof(g_editBuf), "%s", isRegion ? cur : "");
+      setGo(SetPage::ScopeEdit);
+      break;
+    }
     case A_ChanClear:
       // EST-382's question, now the shared sheet (EST-422). Cancel is the default side; only the
       // sheet's Clear calls meshChatClear(). The name in the question is the channel's own.
@@ -3091,6 +3162,38 @@ static void settingsEditorOk() {
   if (g_setPage == SetPage::TimeEdit) {
     // EST-400: the same one apply as the title row's Set key.
     if (applyManualTime()) setBack();   // the page that opened the editor: Time
+    drawSettings();
+    return;
+  }
+
+  if (g_setPage == SetPage::ScopeEdit) {
+    // S509. An empty field clears the region and the channel falls back to Default; a name is
+    // canonicalised ('#' dropped, MeshCore's character rule) and saving it also selects Region, so
+    // there is no state where "Region" is chosen but sends unscoped. A refused name writes nothing
+    // and leaves the sheet open on what was typed.
+    if (g_chanPage < 0 || g_chanPage >= om::mcChannelCount()) {
+      setBack();                    // the channel went away while the sheet was open
+      showToast("No such channel");
+      return;
+    }
+    if (g_editBuf[0] == 0) {
+      const bool saved = om::mcChannelSetScope(g_chanPage, "");
+      if (saved) setBack();
+      showToast(saved ? "Scope cleared" : "Scope not saved");
+      drawSettings();
+      return;
+    }
+    char name[om::ui::kScopeNameMax + 1];
+    if (om::ui::scopeNameCanonical(g_editBuf, name, sizeof(name)) > 0) {
+      if (om::mcChannelSetScope(g_chanPage, name)) {
+        setBack();
+        showToast("Scope set");
+      } else {
+        showToast("Scope not saved");    // the sheet stays open on what was typed
+      }
+    } else {
+      showToast("Not a region name");
+    }
     drawSettings();
     return;
   }

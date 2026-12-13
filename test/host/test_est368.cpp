@@ -5,9 +5,9 @@
 //    an unknown hash, a node without a position and a hop of the wrong size never become a point.
 // 2. The route: sender (when positioned) + known hops in order + us, duplicate points dropped; a
 //    route with fewer than two known points is the ring case, and a 0-hop arrival is a ring at us.
-// 3. The animation: 420 ms per hop, 35 % tail, 900 ms fade, the direct ring's growth, and the
-//    one-at-a-time queue (no two routes ever draw at once, a newer route from one sender replaces
-//    the older pending one).
+// 3. The animation: ONE on-screen speed (route pixels / 60 px/s, clamped 700..8000 ms), a fixed
+//    24 px tail, 900 ms fade, the direct ring's growth, and the one-at-a-time queue (no two routes
+//    ever draw at once, a newer route from one sender replaces the older pending one).
 // 4. The pop-up: sender/chat title plus the message wrapped over up to four rows with the chat's own
 //    wrapper (UTF-8 and emoji kept on whole sequences), an ellipsis only when cut, and a panel that
 //    never leaves the screen above the tab bar.
@@ -186,48 +186,53 @@ static void testAnimation() {
   // EST-394: the model takes a georeferenced route and samples it through the caller's view. These
   // tests keep their old pixel expectations with a flat view: (latE6, lonE6) = (y, x), so a point
   // {y, x} lands on pixel (x, y).
-  // A 2-hop route: three points, 840 ms of travel (2 x 420), then 900 ms of fade.
+  // S541 round K: a 2-hop route 200 screen px long travels at ONE speed, 200 / 60 = 3333 ms, not
+  // 2 x 420 ms; then 900 ms of fade. The tail is a fixed 24 px, not 35 %.
   TraceAnim a;
   const TraceGeoPt pts[3] = {{0, 0}, {0, 100}, {100, 100}};
   a.begin(pts, 3, false, 2, 1000);
   CHECK(a.active());
-  CHECK(a.durationMs() == 2 * kTraceHopMs);
+  const uint32_t wantDur = (uint32_t)(200u * 1000u / kTraceSpeedPxS);   // 3333 ms
+  CHECK(wantDur >= kTraceMinMs && wantDur <= kTraceMaxMs);
   TraceFrame f;
 
   CHECK(a.sample(1000, flatProject, &f));
+  CHECK(a.durationMs() == wantDur);        // measured on the first sample, not 2 x kTraceHopMs
+  CHECK(a.durationMs() != 2 * kTraceHopMs);   // the per-hop formula is gone for a measurable route
   CHECK(f.live && !f.direct);
   CHECK(f.hasDot && f.dot.x == 0 && f.dot.y == 0);
   CHECK(f.tailCount >= 2);
   CHECK(f.routeCount == 3);
 
-  CHECK(a.sample(1000 + kTraceHopMs, flatProject, &f));   // one hop later: the middle vertex
+  CHECK(a.sample(1000 + wantDur / 2, flatProject, &f));   // half way: the middle vertex
   CHECK(f.dot.x == 100 && f.dot.y == 0);
-  // The tail is 35 % of the route behind the dot: head .5, from .15 -> 30 px, not from 0.
+  // The tail is 24 screen px behind the dot: head .5, from .5 - 24/200 = .38 -> 76 px, not 30.
   CHECK(f.tailCount >= 2);
-  CHECK(f.tail[0].x == 30 && f.tail[0].y == 0);
+  CHECK(f.tail[0].x == 76 && f.tail[0].y == 0);
 
-  CHECK(a.sample(1000 + 2 * kTraceHopMs - 1, flatProject, &f));   // just before the arrival
+  CHECK(a.sample(1000 + wantDur - 1, flatProject, &f));   // just before the arrival
   CHECK(f.dot.y > 90);
 
-  // Arrived: the tail holds the last 35 % and fades with the dot over 900 ms.
-  CHECK(a.sample(1000 + 2 * kTraceHopMs + kTraceFadeMs / 2, flatProject, &f));
+  // Arrived: the tail holds the last 24 px and fades with the dot over 900 ms.
+  CHECK(a.sample(1000 + wantDur + kTraceFadeMs / 2, flatProject, &f));
   CHECK(f.live);
   CHECK(f.hasDot);    // the dot is still drawn during the fade, only dimmer
   CHECK(f.dotAlpha > 0 && f.tailAlpha > 0);
   const uint8_t midDot = f.dotAlpha;
-  CHECK(a.sample(1000 + 2 * kTraceHopMs + 3 * kTraceFadeMs / 4, flatProject, &f));
+  CHECK(a.sample(1000 + wantDur + 3 * kTraceFadeMs / 4, flatProject, &f));
   CHECK(f.dotAlpha < midDot);
 
-  CHECK(!a.sample(1000 + 2 * kTraceHopMs + kTraceFadeMs, flatProject, &f));
+  CHECK(!a.sample(1000 + wantDur + kTraceFadeMs, flatProject, &f));
   CHECK(!a.active());
 
-  // The hop count, not the number of drawn points, sets the duration: a 3-hop path with one unknown
-  // hop still takes 1260 ms.
+  // S541 round K: the HOP COUNT no longer sets the duration - the same 200 px route with 3 hops
+  // takes exactly as long as the 2-hop one.
   TraceAnim b;
   b.begin(pts, 3, false, 3, 0);
-  CHECK(b.durationMs() == 3 * kTraceHopMs);
+  CHECK(b.sample(0, flatProject, &f));
+  CHECK(b.durationMs() == wantDur);
 
-  // A direct arrival: a ring at our radio that grows and fades over 1400 ms.
+  // A direct arrival: a ring at our radio that grows and fades over 1400 ms, unchanged.
   TraceAnim d;
   const TraceGeoPt us[1] = {{107, 160}};
   d.begin(us, 1, true, 0, 500);
@@ -261,14 +266,19 @@ static void testQueue() {
   CHECK(f.dot.x == 0 && f.dot.y == 0);   // the FIRST route is the one playing
   CHECK(q.pending() == 2);
 
-  // Halfway through the first route, still only that route is on the glass.
+  // Early in the first route, still only that route is on the glass.
   CHECK(q.tick(kTraceHopMs, flatProject, &f));
   CHECK(f.routeCount == 3);
   CHECK(q.pending() == 2);
 
-  // The first route ends after its travel + fade; the next one starts in the same tick at that
-  // moment, never on top of it.
-  const uint32_t done = 2 * kTraceHopMs + kTraceFadeMs;
+  // S541 round K (tightened in Claude's review): route a is 100 screen px, so it travels
+  // 100 / kTraceSpeedPxS s and fades for kTraceFadeMs. One millisecond before that it is still the
+  // only route on the glass; at that moment the next one starts in the same tick, never on top of it.
+  const uint32_t aDur = (uint32_t)(100u * 1000u / kTraceSpeedPxS);
+  const uint32_t done = aDur + kTraceFadeMs;
+  CHECK(q.tick(done - 1, flatProject, &f));
+  CHECK(f.routeCount == 3);              // still route a, fading
+  CHECK(q.pending() == 2);
   CHECK(q.tick(done, flatProject, &f));
   CHECK(f.live && !f.direct);
   CHECK(f.routeCount == 2);              // route b: no two routes at once
@@ -276,7 +286,10 @@ static void testQueue() {
   CHECK(q.pending() == 1);
 
   // The direct route waits its turn too.
-  const uint32_t done2 = done + kTraceHopMs + kTraceFadeMs;
+  const uint32_t bDur = (uint32_t)(100u * 1000u / kTraceSpeedPxS);   // route b is 100 px as well
+  const uint32_t done2 = done + bDur + kTraceFadeMs;
+  CHECK(q.tick(done2 - 1, flatProject, &f));
+  CHECK(f.live && !f.direct && f.routeCount == 2);   // still route b
   CHECK(q.tick(done2, flatProject, &f));
   CHECK(f.live && f.direct);
   CHECK(f.ringX == 160 && f.ringY == 100);

@@ -8,9 +8,15 @@
 // the resolved hops in order, and us at the end. Hops with no known position are skipped: the line
 // jumps to the next known point. Fewer than two known points draws nothing but the ring.
 //
-// The drawing follows OM: the whole route as a faint dashed line, and a dot with a short fading tail
-// travelling hop by hop at 420 ms per hop (35 % tail, 900 ms fade on arrival); a direct arrival
-// (0 hops) pulses an expanding ring at our own radio instead. Replay runs the routes ONE AT A TIME.
+// The drawing follows OM: the whole route as a faint dashed line, and a dot with a short fading tail.
+// S541 round K: the dot travels by DISTANCE, at ONE on-screen speed for every routed trace - the
+// route's length in screen pixels / kTraceSpeedPxS, clamped to [kTraceMinMs, kTraceMaxMs] - with a
+// fixed 24 px tail and a 900 ms fade on arrival. That replaces N x 420 ms per hop and a 35 % tail,
+// which made two long hops race and five short hops crawl ("some traces seem to go faster than
+// others, too fast! I suspect it has to do with the length of a path" - Filip 2026-12-13). The old
+// per-hop duration and 35 % tail are kept only as the fallback for a route whose pixel length cannot
+// be measured. A direct arrival (0 hops) pulses an expanding ring at our own radio instead, unchanged.
+// Replay runs the routes ONE AT A TIME.
 //
 // EST-394 (Filip 2026-11-11 16:41: "traces are all screwed up if/when I move the map"): the queue
 // and the animation keep the route in micro-degrees, NOT in screen pixels. Every sample projects the
@@ -30,10 +36,17 @@ namespace ui {
 
 constexpr int kTraceMaxPoints = 12;    // sender + 8 hops + us, with room to spare
 constexpr int kTraceMaxHops = 8;       // MeshCore's own trace limit
-constexpr uint32_t kTraceHopMs = 420;  // travel time per hop
+constexpr uint32_t kTraceHopMs = 420;  // FALLBACK travel time per hop (only when no pixel length)
 constexpr uint32_t kTraceFadeMs = 900; // tail fade once the packet arrives
 constexpr uint32_t kTraceDirectMs = 1400;   // the expanding ring of a direct arrival
-constexpr uint16_t kTraceTailPct = 35;      // tail length, percent of the whole route
+constexpr uint16_t kTraceTailPct = 35;      // FALLBACK tail, percent of the route (no pixel length)
+// S541 round K: ONE on-screen speed for every routed trace. The L2 map is ~320x214 px; full OM
+// uses 180 px/s on a desktop map, so a path across the L2 screen takes about as long as a path
+// across a quarter of a desktop screen. Duration = route pixels / this, clamped to the two bounds.
+constexpr uint32_t kTraceSpeedPxS = 60;     // screen pixels per second
+constexpr uint32_t kTraceMinMs = 700;       // a tiny route still gets read
+constexpr uint32_t kTraceMaxMs = 8000;      // a huge route never becomes a snail
+constexpr uint16_t kTraceTailPx = 24;       // tail length in SCREEN pixels (a fixed 24 px)
 constexpr int16_t kTraceRingStartR = 3;
 constexpr int16_t kTraceRingMaxR = 26;
 constexpr int kTraceQueueMax = 4;      // pending routes; the newest per sender wins
@@ -142,6 +155,10 @@ struct TraceFrame {
 // through the CURRENT view and answers what to draw at nowMs, false once the route has arrived AND
 // faded. A route whose points cannot be projected (the map pack is not open) stays live and draws
 // nothing; it is never dropped.
+// S541 round K: begin() has no view, so the first sample() that projects the whole route measures
+// its pixel length once and fixes durMs_ (route pixels / kTraceSpeedPxS, clamped) and tailFrac_
+// (kTraceTailPx as a fraction, capped at half). Until then durMs_ is the old per-hop fallback, which
+// also stays for a route with fewer than two projected points.
 class TraceAnim {
  public:
   void begin(const TraceGeoPt* route, int count, bool direct, uint8_t hops, uint32_t nowMs);
@@ -157,6 +174,8 @@ class TraceAnim {
   int routeCount_ = 0;
   uint32_t startedAt_ = 0;
   uint32_t durMs_ = 0;
+  bool sized_ = false;                  // durMs_/tailFrac_ measured from screen pixels
+  float tailFrac_ = (float)kTraceTailPct / 100.0f;   // fallback until the length is known
 };
 
 // The replay queue: one route at a time, and a new message from the SAME sender replaces the older

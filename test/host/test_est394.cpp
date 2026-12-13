@@ -179,11 +179,14 @@ static void testZoom() {
     CHECK(iabs(fz.route[i].y - (133 + 2 * (fa.route[i].y - 133))) <= 1);
   }
 
-  // The dot is recomputed along the NEW geometry at the same fraction of the route.
+  // The dot is recomputed along the NEW geometry at the same fraction of the (measured) route.
   TracePt zr[4] = {fz.route[0], fz.route[1], fz.route[2], fz.route[3]};
   TraceGeom g;
   traceGeom(zr, 4, &g);
-  const float head = (float)at / (float)(3 * kTraceHopMs);
+  // S541 round K: the duration is fixed by the first sample from the route's pixel length, so the
+  // fraction is at / durationMs(), not N x kTraceHopMs.
+  CHECK(anim.durationMs() > 0);
+  const float head = (float)at / (float)anim.durationMs();
   TracePt want;
   CHECK(tracePointAt(g, zr, head, &want));
   CHECK(fz.hasDot);
@@ -274,7 +277,10 @@ static void testCost() {
   TraceAnim anim;
   anim.begin(big, 12, false, 8, 0);
   TraceFrame f;
-  const uint32_t window = 8 * kTraceHopMs - 2;
+  // S541 round K: the first sample measures the duration from the route's pixel length. Use its
+  // travel + fade as the window, whatever the speed formula says today.
+  CHECK(anim.sample(0, projectView, &f));
+  const uint32_t window = anim.durationMs() + kTraceFadeMs - 2;
   const int n = 20000;
   const auto t0 = std::chrono::steady_clock::now();
   for (int i = 0; i < n; ++i) {

@@ -164,7 +164,12 @@ void TraceAnim::begin(const TraceGeoPt* route, int count, bool direct, uint8_t h
   int h = hops;
   if (h < 1) h = 1;
   if (h > kTraceMaxHops) h = kTraceMaxHops;
+  // S541 round K: the old per-hop duration stays only as the fallback; sample() replaces it once it
+  // has the route's pixel length in the view the animation starts in. begin() has no view, so it
+  // cannot measure here.
   durMs_ = direct_ ? kTraceDirectMs : (uint32_t)h * kTraceHopMs;
+  sized_ = false;
+  tailFrac_ = (float)kTraceTailPct / 100.0f;
   active_ = true;
 }
 
@@ -198,6 +203,19 @@ bool TraceAnim::sample(uint32_t nowMs, TraceProject project, TraceFrame* out) {
   }
   TraceGeom geom;
   traceGeom(px, routeCount_, &geom);
+  // S541 round K: ONE on-screen speed. begin() has no projection (the queue calls begin() and
+  // sample() back to back in its first tick), so the route's length in SCREEN pixels is measured
+  // here, once, with the projection in force when the animation first draws - which is the view it
+  // starts in. Until then durMs_ is the old per-hop fallback; a route with fewer than two projected
+  // points is never measured and keeps that fallback (and the 35 % tail fallback). The tail becomes
+  // a fixed number of pixels, capped at half the route, so a long route cannot drag a long tail.
+  if (!direct_ && !sized_ && geom.count >= 2) {
+    const uint32_t ms = (uint32_t)(((uint64_t)geom.total * 1000u) / kTraceSpeedPxS);
+    durMs_ = ms < kTraceMinMs ? kTraceMinMs : (ms > kTraceMaxMs ? kTraceMaxMs : ms);
+    tailFrac_ = geom.total > 0 ? (float)kTraceTailPx / (float)geom.total : 0.5f;
+    if (tailFrac_ > 0.5f) tailFrac_ = 0.5f;
+    sized_ = true;
+  }
   out->routeCount = routeCount_;
   for (int i = 0; i < routeCount_; ++i) out->route[i] = px[i];
 
@@ -235,10 +253,9 @@ bool TraceAnim::sample(uint32_t nowMs, TraceProject project, TraceFrame* out) {
     return false;
   }
 
-  const float tailFrac = (float)kTraceTailPct / 100.0f;
   if (elapsed <= durMs_) {
     const float head = (durMs_ == 0) ? 1.0f : (float)elapsed / (float)durMs_;
-    const float from = head > tailFrac ? head - tailFrac : 0.0f;
+    const float from = head > tailFrac_ ? head - tailFrac_ : 0.0f;
     out->tailCount = traceSlice(geom, px, from, head, out->tail,
                                 (int)(sizeof(out->tail) / sizeof(out->tail[0])));
     out->tailAlpha = 230;
@@ -255,7 +272,7 @@ bool TraceAnim::sample(uint32_t nowMs, TraceProject project, TraceFrame* out) {
     return false;
   }
   const float fade = (float)into / (float)kTraceFadeMs;
-  out->tailCount = traceSlice(geom, px, 1.0f - tailFrac, 1.0f, out->tail,
+  out->tailCount = traceSlice(geom, px, 1.0f - tailFrac_, 1.0f, out->tail,
                               (int)(sizeof(out->tail) / sizeof(out->tail[0])));
   out->tailAlpha = (uint8_t)lround((1.0 - (double)fade) * 230.0);
   out->hasDot = tracePointAt(geom, px, 1.0f, &out->dot);

@@ -618,9 +618,15 @@ struct ClearResult {
 
 using NowFn = uint32_t (*)();      // microseconds, wrapping
 using LogFn = void (*)(const char*);
+using IdleFn = void (*)();         // S541 S2: a frame between card reads (device: splash::tick)
 
 class HistoryStore {
  public:
+  // S541 S2: the boot scan may read a directory and many 4 KB tails, and the paging walk reads one
+  // window at a time. The device points this at splash::tick() so a frame can run BETWEEN window
+  // reads; null (the host default) means no hook. It is never called while a file transfer is open.
+  void setIdleTick(IdleFn fn) { idle_ = fn; }
+
   // The real entry point: the caller owns every working buffer (PSRAM on the device, see
   // src/history_store.cpp). begin() reads the directory and each log's tail ONCE, on the loop task
   // during setup, so a slot's next log id is known in RAM before any caller enqueues a record.
@@ -1052,6 +1058,13 @@ class HistoryStore {
     if (log_ != nullptr && text != nullptr) log_(text);
   }
 
+  // S541 S2: the optional idle hook the device wires to splash::tick(). It is called ONLY between
+  // file operations (after a read/close, never while one is open), from the boot-time scans and the
+  // backwards window walk. The host tests leave it null, so the pure reader stays pure.
+  void idleTick() {
+    if (idle_ != nullptr) idle_();
+  }
+
   // EST-367: the summary's fields come from the message itself (bounded copies, no allocation).
   void setSummary(ChatSummary& c, const Msg& m) {
     c = ChatSummary{};
@@ -1229,6 +1242,7 @@ class HistoryStore {
   void scanDirectory() {
     if (vol_ == nullptr) return;
     vol_->list(&listTrampoline, this);
+    idleTick();   // S541 S2: the directory iterator is closed again by now
   }
 
   // Boot only (setup, loop task). One tail read per known log makes maxLogId/seen/unread RAM truth,
@@ -1289,6 +1303,7 @@ class HistoryStore {
     }
     const int got = f->read(window_, want);
     f->close();
+    idleTick();   // S541 S2: BETWEEN card reads, never while the file is open
     if (got <= 0) return -1;
     *startOut = start;
     *lenOut = got;
@@ -1452,6 +1467,7 @@ class HistoryStore {
     }
     const int got = f->read(window_, want);
     f->close();
+    idleTick();   // S541 S2: one tick per tail file, after its read
     if (got <= 0) return false;
     int validEnd = 0;
     const int first = findWindowStart(window_, got, true, &validEnd);
@@ -1777,6 +1793,7 @@ class HistoryStore {
   HistoryConfig cfg_{};
   NowFn nowUs_ = nullptr;
   LogFn log_ = nullptr;
+  IdleFn idle_ = nullptr;   // S541 S2
 
   Slot slots_[kMaxChatSlots] = {};
   int slotCount_ = 0;

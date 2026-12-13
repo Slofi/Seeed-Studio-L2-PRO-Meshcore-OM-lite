@@ -1,11 +1,16 @@
-// S541 round R: the boot splash's pure half (written by DeepSeek, 2026-12-13).
+// S541 round R + S: the boot splash's pure half (written by DeepSeek, 2026-12-13).
 // C++: the hand-placed mesh's chains are valid (every hop a link, 2-4 links), the scheduler keeps
 // 2-4 traces in flight and is deterministic with a seed, a reached node flashes, the 33 ms frame
-// limiter, the end rule (1000 ms must NOT end; 1800 ms needs an arrival after the mark; 3000 ms
-// ends whatever happens; a tap ends at once), and the text layout fits 320 px with the margin using
-// the conservative width table AND the measured DejaVu advances.
+// limiter, the HOLD end rule (1500 ms of hold needs an arrival after the mark; 2500 ms ends
+// whatever happens; a tap ends at once; a long setup cannot eat the hold), the S4 release wait, the
+// text layout fits 320 px with the margin, and a source scan proving every splash::tick() call is
+// outside an I2cBusGuard block.
 #include <stdio.h>
 #include <string.h>
+
+#include <fstream>
+#include <string>
+#include <vector>
 
 #include "ui/splash_logic.h"
 
@@ -46,6 +51,42 @@ static bool sameState(const State& a, const State& b) {
     if (memcmp(x.path, y.path, sizeof(x.path)) != 0) return false;
   }
   return true;
+}
+
+// S541 S2 source check: every splash::tick() call in the files this round wired must be outside an
+// I2cBusGuard block. The scan tracks brace depth, drops a guard when its block closes, and fails a
+// tick while a guard is live. It is a source check, not a proof of the binary: it catches the one
+// mistake that matters (adding a tick inside the I2C mutex section).
+static int scanTickLockSafety(const char* path) {
+  std::ifstream in(path);
+  if (!in) {
+    printf("FAIL source check: cannot open %s\n", path);
+    return 1;
+  }
+  std::vector<int> guards;
+  int depth = 0;
+  int lineNo = 0;
+  int fails = 0;
+  std::string raw;
+  while (std::getline(in, raw)) {
+    ++lineNo;
+    const size_t comment = raw.find("//");
+    std::string line = comment == std::string::npos ? raw : raw.substr(0, comment);
+    for (size_t i = 0; i < line.size(); ++i) {
+      if (line[i] == '{') {
+        ++depth;
+      } else if (line[i] == '}') {
+        --depth;
+        while (!guards.empty() && depth < guards.back()) guards.pop_back();
+      }
+    }
+    if (line.find("I2cBusGuard") != std::string::npos) guards.push_back(depth);
+    if (line.find("splash::tick()") != std::string::npos && !guards.empty()) {
+      printf("FAIL %s:%d splash::tick() inside an I2cBusGuard block\n", path, lineNo);
+      ++fails;
+    }
+  }
+  return fails;
 }
 
 int main() {
@@ -164,31 +205,42 @@ int main() {
     CHECK(frameDue(0x11u, last));
   }
 
-  // End rule. start = 1000 ms.
+  // S541 S end rule. The clock is the HOLD's, not the first frame's. First frame at 1000 ms, hold
+  // starts after a deliberately long setup at 6000 ms.
   {
     State s;
     reset(s, 5, 1000);
-    if (mayEnd(s, 2000, false)) {
-      printf("FAIL 1000 ms shown ended the splash (got true, want false)\n");
-      ++g_fail;
-    }
-    // An arrival at the 1000 ms point must not unlock an end at 1001 ms shown: the minimum is
-    // 1800 ms whatever the traces do. (This is the 1000 ms arm's positive side.)
-    State early;
-    reset(early, 5, 1000);
-    early.lastArrivalMs = 2000;
-    CHECK(!mayEnd(early, 2001, false));         // 1001 ms shown: still too early
-    CHECK(!mayEnd(s, 2799, false));             // 1799 ms shown, no arrival
-    s.lastArrivalMs = 2700;                     // an arrival BEFORE the 1800 mark
-    CHECK(!mayEnd(s, 2800, false));             // 1800 ms shown, but no arrival after the mark
-    s.lastArrivalMs = 2800;                     // an arrival AT the mark
-    CHECK(mayEnd(s, 2800, false));
-    CHECK(!mayEnd(s, 2799, false));
+    s.lastArrivalMs = 5000;                     // traces arrived all through setup
+    const uint32_t hold = 6000;
+    CHECK(!mayEnd(s, 6000, hold, false));       // the hold just began
+    CHECK(!mayEnd(s, 7000, hold, false));       // 1000 held: still too early
+    CHECK(!mayEnd(s, 7499, hold, false));       // 1499 held, even with an arrival at 7500
+    s.lastArrivalMs = 7500;                     // an arrival AT the 1500 ms mark
+    CHECK(mayEnd(s, 7500, hold, false));        // 1500 held + arrival at the mark
+    CHECK(!mayEnd(s, 7499, hold, false));       // the same arrival cannot end it a ms early
+    s.lastArrivalMs = 7400;                     // an arrival BEFORE the mark
+    CHECK(!mayEnd(s, 7600, hold, false));       // 1600 held, but nothing arrived after 7500
     State t;
     reset(t, 5, 1000);
-    CHECK(!mayEnd(t, 3999, false));             // 2999 ms, no arrival after the mark
-    CHECK(mayEnd(t, 4000, false));              // the hard 3000 ms cap
-    CHECK(mayEnd(t, 1200, true));               // a tap ends it at once
+    t.lastArrivalMs = 5000;
+    CHECK(!mayEnd(t, 8499, hold, false));       // 2499 held, no arrival after the mark
+    CHECK(mayEnd(t, 8500, hold, false));        // the hard 2500 ms hold cap
+    CHECK(mayEnd(t, 6000, hold, true));         // a tap ends it at once, even at the hold start
+    // The "long setup still animates" arm: the OLD shown-from-first-frame rule ends this at 6000
+    // (shown 5000 >= 3000). The new rule must say no, and only allow an end after the mark.
+    CHECK(!mayEnd(s, 6000, hold, false));
+  }
+
+  // S541 S4: the release wait. A held touch never hands over early; the 1000 ms timeout releases;
+  // a real release releases at once. Subtraction makes an uptime wrap harmless.
+  {
+    CHECK(!releaseWaitDone(1000, 1000, true));   // just ended, finger still down
+    CHECK(!releaseWaitDone(1999, 1000, true));   // 999 ms held: not delivered
+    CHECK(releaseWaitDone(2000, 1000, true));    // 1000 ms: the timeout releases
+    CHECK(releaseWaitDone(1001, 1000, false));   // the finger lifted at once
+    const uint32_t start = 0xFFFFFF00u;
+    CHECK(!releaseWaitDone(0x200u, start, true));   // wrapped: 0x300 = 768 ms, still held
+    CHECK(releaseWaitDone(0x500u, start, true));    // wrapped: 0x600 = 1536 ms, timeout
   }
 
   // Text layout: the conservative table (widest glyph) and the measured advances both fit; the
@@ -222,6 +274,18 @@ int main() {
     CHECK(blend565(0x0000, 0xFFFF, 0) == 0x0000);
     CHECK(blend565(0x0000, 0xFFFF, 255) == 0xFFFF);
     CHECK(blend565(0x1234, 0xFEDC, 128) != 0x1234);
+  }
+
+  // S541 S2: the files that carry the new ticks. None of them uses I2cBusGuard today; the scan
+  // proves that stays true, and would fail the line if a tick were moved into a guard block.
+  {
+    const char* files[] = {
+        "../../src/main.cpp",
+        "../../src/map.cpp",
+        "../../src/mesh_link.cpp",
+        "../../src/history/history_log.h",
+    };
+    for (const char* f : files) g_fail += scanTickLockSafety(f);
   }
 
   if (g_fail == 0) printf("s541 splash: all checks passed\n");

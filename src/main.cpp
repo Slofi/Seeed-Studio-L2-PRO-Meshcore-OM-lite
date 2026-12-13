@@ -3646,31 +3646,90 @@ static bool appNodesVisible() { return g_tab == 0 && !g_settings; }
 static bool appOpenDm(const char* name) { return chatOpenDmFor(name); }
 static void appShowTab(int tab) { showTab(tab); }
 
-// S541 R: hold the splash after setup(). The end rule lives in splash_logic.h (>= 1800 ms AND a
-// trace arrived after that mark, <= 3000 ms, a tap ends it at once). Here the USB reader keeps
+// S541 S1: the boot's per-step timings, ONE line at the end. Setup() is a sequence of blocking
+// calls and the splash only gets a frame between them, so this line is the instrument that says
+// where the next flash's seconds went. Rule 9: fixed short step names and numbers only - no node
+// names, positions or keys. `bootStep()` closes the step that just ran and starts the next one.
+struct BootStep {
+  const char* name;
+  uint32_t ms;
+};
+constexpr int kBootStepsMax = 32;
+BootStep s_bootSteps[kBootStepsMax];
+int s_bootStepCount = 0;
+uint32_t s_bootStepStartMs = 0;
+
+static void bootStepStart() { s_bootStepStartMs = millis(); }
+
+static void bootStepEnd(const char* name) {
+  if (s_bootStepCount >= kBootStepsMax) return;
+  s_bootSteps[s_bootStepCount].name = name;
+  s_bootSteps[s_bootStepCount].ms = (uint32_t)(millis() - s_bootStepStartMs);
+  ++s_bootStepCount;
+}
+
+static void bootStep(const char* name) {
+  bootStepEnd(name);
+  bootStepStart();
+}
+
+// One line. The buffer only holds this line (the names are fixed), never any message data.
+static void bootStepsLog() {
+  char line[512];
+  int n = snprintf(line, sizeof(line), "[boot] steps:");
+  for (int i = 0; i < s_bootStepCount && n > 0 && n < (int)sizeof(line); ++i) {
+    n += snprintf(line + n, sizeof(line) - (size_t)n, " %s=%lu", s_bootSteps[i].name,
+                  (unsigned long)s_bootSteps[i].ms);
+    if (n < 0) break;
+  }
+  Serial.println(line);
+}
+
+// S541 S: hold the splash after setup(). The end rule lives in splash_logic.h and is counted from
+// THIS moment (>= 1500 ms of hold AND a trace arrived after that mark, <= 2500 ms, a tap/key at
+// once), so a setup() that took seconds can no longer eat the animation. Here the USB reader keeps
 // running, so tools/cmd.py's command 1.5 s after the port opens is answered during the hold, and the
 // Wake button and a Grove key also end it.
 static void splashHold() {
   // Review (Claude): an independent hard cap on the boot path. The end rule is time-based already
-  // (kMaxShownMs), but a device that cannot finish booting is the worst failure there is.
+  // (kMaxHoldMs), but a device that cannot finish booting is the worst failure there is. 4000 ms is
+  // still above kMaxHoldMs, so the new rule needs no raise.
   const uint32_t holdStart = millis();
+  bool touchDown = false;
   for (;;) {
-    if (om::ui::splash::done() || (uint32_t)(millis() - holdStart) > 4000) break;
+    if (om::ui::splash::done(holdStart) || (uint32_t)(millis() - holdStart) > 4000) break;
     om::ui::splash::tick();
     om::otaPoll();
     om::otaCommandPoll();
     uint16_t x = 0;
     uint16_t y = 0;
     bool end = om::omTouchLive(x, y);
+    if (end) touchDown = true;
     bool pressed = false;
     if (om::wakePressed(pressed) && pressed) end = true;
     const uint32_t now = millis();
     om::cardkb::step(now);
     if (om::cardkb::found() && om::cardkb::poll(now) > 0) end = true;
-    if (end || om::ui::splash::done()) break;
+    if (end || om::ui::splash::done(holdStart)) break;
     delay(5);
   }
-  om::ui::splash::finish();
+  om::ui::splash::finish(holdStart);
+  // S541 S4: the finger that ended the splash must not also press the first screen. Hold the hand-
+  // over until it lifts (or 1 s), then seed the touch queue with "up": a DOWN the sampler queued
+  // while the splash owned the screen is never replayed on Nodes.
+  if (touchDown || om::ui::splash::touchEnded()) {
+    const uint32_t waitStart = millis();
+    uint16_t x = 0;
+    uint16_t y = 0;
+    for (;;) {
+      const bool down = om::omTouchLive(x, y);
+      if (om::ui::splash::releaseWaitDone(millis(), waitStart, down)) break;
+      om::otaPoll();
+      om::otaCommandPoll();
+      delay(5);
+    }
+    om::omTouchQueueReset(false, x, y);
+  }
 }
 
 void setup() {
@@ -3702,17 +3761,23 @@ void setup() {
   // S541 R: the FIRST SPLASH FRAME, as soon as the panel is up and the frame buffer exists. The old
   // 4 s host wait used to sit above this point, so the panel was blank (or kept the previous boot's
   // frame) for the whole wait. It now runs here and feeds splashTick(), so the wait is animated.
+  // S541 S1: from here to splashHold() every step is timed; the one line prints before the hold.
+  bootStepStart();
   om::ui::splash::begin(millis());
+  bootStep("first");
   while (!Serial && (uint32_t)(millis() - tReset) < 4000) {
     om::ui::splash::tick();
     delay(10);
   }
+  bootStep("usb");
   om::radio::begin(millis());   // EST-365: the noise window and the loop histogram start clean
+  bootStep("radio0");
   om::ui::splash::tick();
   // The toast is a frame overlay, not a second push: omFrameEnd() draws it last on every redraw
   // (EST-344). Register it once, before any screen can be drawn.
   om::omFrameSetOverlay(&drawFrameOverlays);   // EST-390: press, then toast on top
   om::toasts::begin(redrawCurrentScreen);
+  bootStep("overlay");
   // EST-371: the Map tab module gets the four shell services it needs, once, before any draw.
   {
     om::map_tab::Host mapHost;
@@ -3734,8 +3799,10 @@ void setup() {
     rptrHost.redraw = appRedraw;
     om::rptr_tab::begin(rptrHost);
   }
+  bootStep("tabs");
   om::ui::loadFonts();                // anti-aliased VLW tables, needed before the first Nodes draw
   om::ui::splash::tick();
+  bootStep("fonts");
   // EST-357: the one-time PSRAM move, and the boot number the Bluetooth guard is built from.
   allocUiBuffers();
   // EST-411: the Nodes tab module gets its shell services and the two PSRAM buffers it fills, once,
@@ -3752,6 +3819,7 @@ void setup() {
   }
   om::printMemLine("boot (before Wi-Fi, before BLE)");
   om::ui::splash::tick();
+  bootStep("nodes");
 
   om::crashCheckpoint("[om] prefs + clock");
   g_prefs.begin("omlite", false);
@@ -3759,6 +3827,7 @@ void setup() {
   // MeshCore exists so its own saved lat/lon can never win the boot race; the effective point is
   // re-applied right after meshLinkBegin() below.
   om::posBegin(&g_prefs);
+  bootStep("prefs");
   // One clock, seeded before MeshCore exists: max(saved floor, build time). It is not real time yet;
   // buildStatus() keeps showing "--:--" until GPS (or a later Wi-Fi/phone/manual source) sets it.
   {
@@ -3780,9 +3849,11 @@ void setup() {
       Serial.printf("[time] kept across restart (was %s)\n", om::timeSourceName(kept.source));
     }
   }
+  bootStep("clock");
   // EST-371: the sound events own their keys, defaults and the EST-359 -> EST-361 migration.
   om::sounds::begin(&g_prefs);
   if (om::sounds::load()) Serial.println("[snd] choices migrated to shared-library ids");
+  bootStep("sounds");
   // EST-368 / EST-370 / EST-373: the Map's three layer switches are remembered (Traces and Names
   // default ON, the hidden tab column default OFF). The store owns the keys ("traces", "names",
   // "tabsHidden") and reads each once, here, after Preferences is open.
@@ -3792,6 +3863,7 @@ void setup() {
                 om::map_tab::namesOn() ? 1 : 0, om::map_tab::tabsHidden() ? 1 : 0);
   loadEmojiRecent();
   om::ui::splash::tick();
+  bootStep("layers");
   // EST-412: the Grove keyboard switch. DEFAULT OFF and a missing key means OFF (cardkb_logic.h's
   // enabledFromNvs), so an upgrade from an image without this key powers nothing and opens no bus.
   // EST-421: a saved ON powers the rail and opens the start window (cardkb::begin() returns at once);
@@ -3805,6 +3877,7 @@ void setup() {
                   present ? "saved" : "default");
     if (g_kbEnabled && !om::cardkb::begin()) showToast("Grove power failed");
   }
+  bootStep("kb");
   // EST-405: the screen auto-off switch and time. DEFAULT OFF and 1 min; a missing key writes
   // nothing, so an upgrade from an image without them changes no NVS byte. The timer starts its
   // count here, so an image that boots with the switch on still shows the screen for a full time.
@@ -3818,11 +3891,13 @@ void setup() {
   if (g_setBrightness < 20) g_setBrightness = 20;
   om::boardSetBrightness(g_setBrightness);
   g_fade.reset(g_setBrightness);
+  bootStep("idle");
   // EST-354: the Wi-Fi switch and its five saved networks. Default off; the radio is not touched
   // until the switch is on (or a saved "on" is applied by the first loop pass).
   om::wifiBegin();
   om::printMemLine("boot (Wi-Fi stack off)");
   om::ui::splash::tick();
+  bootStep("wifi");
   Serial.printf("[prefs] sound=%d vol=%u sndver=%u boot=%u msg=%u dm=%u men=%u sent=%u err=%u "
                 "new=%u batt=%u dnd=%d tsnd=%d tone=%u emoji_rec=%u\n",
                 om::sounds::masterOn(), om::sounds::volume(), om::sounds::prefsVersion(), om::sounds::choice(SoundEvent::Boot), om::sounds::choice(SoundEvent::Message), om::sounds::choice(SoundEvent::Dm), om::sounds::choice(SoundEvent::Mention),
@@ -3830,6 +3905,7 @@ void setup() {
                 (unsigned)g_emojiRecent.count);
   Serial.printf("[emoji] table %s, %d cells\n",
                 om::ui::emojiReady() ? "ok" : "MISSING", om::ui::emojiTableCount());
+  bootStep("prefsout");
 
   om::crashCheckpoint("[om] audio");
   const bool audioOk = om::audioBegin();
@@ -3838,11 +3914,15 @@ void setup() {
     om::audioVolume(om::sounds::volume());
     if (om::sounds::welcome()) om::sounds::playWelcome();
   }
+  bootStep("audio");
+  // A frame between audio and the radio: their two inits are separate blocking calls.
+  om::ui::splash::tick();
 
   om::crashCheckpoint("[om] radio");
   om::RadioInfo ri;
   const bool radioOk = om::radioBegin(ri);
   Serial.printf("[radio] %s status=%d\n", radioOk ? "ok" : "FAILED", ri.status);
+  bootStep("radio");
   om::ui::splash::tick();
 
 #if defined(OM_ENABLE_MESH)
@@ -3859,9 +3939,14 @@ void setup() {
   if (!meshOk && om::radioFaultState().set(om::RadioFault::Mesh)) {
     Serial.printf("[radio] fault: %s\n", om::radioFaultToken(om::RadioFault::Mesh));
   }
+  bootStep("mesh");
+  // A frame right after MeshCore's init returns: the step itself is a library call and cannot be
+  // ticked from inside, but the next safe point is here.
+  om::ui::splash::tick();
   // EST-347: Settings edits the radio through NodePrefs. The store is loaded (and seeded from the
   // build values when /prefs.json has none) before the first page can be opened.
   settingsBegin();
+  bootStep("settings");
   // EST-356: the Bluetooth switch, OFF by default. Reading it here means the PIN in NodePrefs is
   // available and the first loop pass can bring the transport up if it was saved on.
   // EST-357: the guard's refusals and its crash notice arrive as toasts on the screen. Registered
@@ -3869,15 +3954,19 @@ void setup() {
   // pass (bleBegin only queues the text; the draw happens after setup finished).
   om::bleSetNotice(showToast);
   om::bleBegin();
+  bootStep("ble");
 #endif
 
   om::gpsBegin();
+  bootStep("gps");
   g_battMv = om::batteryMilliVolts();
   Serial.printf("[batt] %u mV\n", g_battMv);
+  bootStep("batt");
   om::ui::splash::tick();
 
   const bool present = om::sdPresent();
   Serial.printf("[sd] present: %s\n", present ? "yes" : "no");
+  bootStep("sd");
   if (present) {
     // EST-380: measure the mount's own cost. The FATFS file table (maxOpenFiles x FIL, about 4,136 B
     // per slot with a 4 KB per-file sector buffer) is allocated during SD_MMC.begin(). These two
@@ -3887,6 +3976,10 @@ void setup() {
     g_sdOk = om::sdMount();
     Serial.printf("[sd] mount: %s\n", g_sdOk ? "ok" : "FAILED");
     om::printMemLine("boot (after the SD mount)");
+    bootStep("sdmount");
+    // A frame right after the mount returns: SD_MMC.begin() is a library call and is never ticked
+    // from inside, but the next safe point is here.
+    om::ui::splash::tick();
     if (g_sdOk) {
       File p = SD_MMC.open("/maps/slo/tiles.pack");
       if (p) {
@@ -3896,8 +3989,10 @@ void setup() {
       }
       om::mapBegin();
     }
+    bootStep("map");
   }
   om::ui::splash::tick();
+  bootStep("sdend");
 #if defined(OM_ENABLE_MESH)
   // EST-348: the chat history begins after the card is mounted (meshLinkBegin ran earlier, before
   // the SD pins were powered) and restores the newest messages into the RAM rings. No packets are
@@ -3905,12 +4000,19 @@ void setup() {
   // allocated in PSRAM before the first chat can be drawn.
   om::crashCheckpoint("[om] history");
   if (!om::meshHistoryBegin(g_sdOk)) Serial.println("[hist] store not ready (no SD, no SPIFFS)");
+  bootStep("hist");
+  // meshHistoryBegin ticks inside its own record/window loops; this frame closes the step even
+  // when the store was empty.
+  om::ui::splash::tick();
 #endif
   // EST-377: the battery log's switch, loaded after Preferences is open (a missing key is ON and is
   // not written). The card itself is only touched from the loop, below.
   om::plog::begin(mapLayerPrefRead, mapLayerPrefWrite, nullptr);
-  // S541 R: the splash has been animating through setup; it now gets its full time (or ends at
-  // once on a tap/key), then the normal first screen draws exactly as before.
+  bootStep("plog");
+  // S541 S1: the one per-step line, before the hold it explains.
+  bootStepsLog();
+  // S541 R/S: the splash has been animating through setup; it now gets its own 1500-2500 ms, then
+  // the normal first screen draws exactly as before.
   splashHold();
   om::nodes_tab::draw();
   // EST-355: the first screen is on the glass now, so its brightness is known before the first

@@ -169,22 +169,27 @@ void tick() {
   drawFrame(now);
 }
 
-bool done() {
+bool done(uint32_t holdStartMs) {
   if (!s_live) return true;
-  return mayEnd(s_state, millis(), s_tapped);
+  return mayEnd(s_state, millis(), holdStartMs, s_tapped);
 }
 
-void finish() {
+void finish(uint32_t holdStartMs) {
   if (!s_live || s_finished) return;
-  const uint32_t shown = (uint32_t)(millis() - s_state.startMs);
+  const uint32_t now = millis();
+  const uint32_t shown = (uint32_t)(now - s_state.startMs);
+  const uint32_t held = (uint32_t)(now - holdStartMs);
   // Rule 9: numbers only, no names and no positions.
-  Serial.printf("[boot] splash %lu frames, worst %lu us, shown %lu ms\n",
-                (unsigned long)s_state.frames, (unsigned long)s_worstUs, (unsigned long)shown);
+  Serial.printf("[boot] splash %lu frames, worst %lu us, shown %lu ms, held %lu ms\n",
+                (unsigned long)s_state.frames, (unsigned long)s_worstUs, (unsigned long)shown,
+                (unsigned long)held);
   s_finished = true;
   s_live = false;
 }
 
 bool active() { return s_live && !s_finished; }
+
+bool touchEnded() { return s_tapped; }
 
 }  // namespace splash
 }  // namespace ui

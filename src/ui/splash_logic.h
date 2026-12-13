@@ -10,7 +10,8 @@
 //   * the node/link table and the chain builder (every hop is a real link),
 //   * the deterministic scheduler (same seed -> same animation; 2-4 always in flight),
 //   * the 33 ms frame limiter,
-//   * the end rule (>= 1800 ms AND a trace arrived after that, <= 3000 ms, a tap ends it at once),
+//   * the hold end rule (>= 1500 ms of HOLD AND a trace arrived after that, <= 2500 ms, a tap ends
+//     it at once) and the release wait that keeps the ending finger off the first screen,
 //   * the text layout and its conservative width table (both strings fit 320 px with a margin).
 //
 // The drawing half is ui/boot_splash.cpp.
@@ -75,8 +76,13 @@ inline bool chainValid(const uint8_t* path, int links) {
 
 // --------------------------------------------------------------------------------------------- timing
 constexpr uint32_t kFrameMs = 33;           // one splash frame at ~30 fps
-constexpr uint32_t kMinShownMs = 1800;      // the shortest a successful boot is allowed to end
-constexpr uint32_t kMaxShownMs = 3000;      // the hard end, even if no trace has arrived since 1800
+// S541 round S: the hold after setup() owns its own clock. setup() can take seconds, so the old
+// "shown since the first frame" rule could be over before the hold began and the picture ended at
+// once. The hold now guarantees kMinAnimMs of animation counted from the moment the hold starts,
+// ends at the first trace arrival after that mark, and never runs past kMaxHoldMs.
+constexpr uint32_t kMinAnimMs = 1500;       // the shortest the hold animates
+constexpr uint32_t kMaxHoldMs = 2500;       // the hold's hard end
+constexpr uint32_t kReleaseWaitMs = 1000;   // a touch that ends the splash waits for its release
 constexpr uint32_t kSegMs = 420;            // one link's travel time
 constexpr uint32_t kFlashMs = 170;          // how long a reached node stays lit
 constexpr int kMinInFlight = 2;             // the ticket's 2-4
@@ -246,14 +252,23 @@ inline Node tracePoint(const Trace& t, uint32_t atMs) {
 }
 
 // --------------------------------------------------------------------------------------------- end
-// The splash may end when a tap/key arrived, or when it has been visible >= 1800 ms AND a trace
-// arrived after that mark, or at 3000 ms whatever the animation is doing.
-inline bool mayEnd(const State& s, uint32_t now, bool tapped) {
+// The splash may end when a tap/key arrived, or when the HOLD has run >= kMinAnimMs AND a trace
+// arrived after that mark, or at kMaxHoldMs whatever the animation is doing. `holdStartMs` is the
+// moment the shell entered its post-setup hold, never the first frame: setup() can take seconds.
+inline bool mayEnd(const State& s, uint32_t now, uint32_t holdStartMs, bool tapped) {
   if (tapped) return true;
-  const uint32_t shown = (uint32_t)(now - s.startMs);
-  if (shown >= kMaxShownMs) return true;
-  if (shown < kMinShownMs) return false;
-  return (int32_t)(s.lastArrivalMs - (uint32_t)(s.startMs + kMinShownMs)) >= 0;
+  const uint32_t held = (uint32_t)(now - holdStartMs);
+  if (held >= kMaxHoldMs) return true;
+  if (held < kMinAnimMs) return false;
+  return (int32_t)(s.lastArrivalMs - (uint32_t)(holdStartMs + kMinAnimMs)) >= 0;
+}
+
+// S4: a touch that ended the splash may still be on the glass (or its DOWN may still be queued for
+// the first screen). The shell holds the hand-over until the release, or kReleaseWaitMs if the
+// panel never reports one. Pure so the host test can prove both halves.
+inline bool releaseWaitDone(uint32_t now, uint32_t waitStartMs, bool stillDown) {
+  if (!stillDown) return true;
+  return (uint32_t)(now - waitStartMs) >= kReleaseWaitMs;
 }
 
 // --------------------------------------------------------------------------------------------- text

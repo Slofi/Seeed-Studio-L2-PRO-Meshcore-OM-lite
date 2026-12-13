@@ -53,6 +53,7 @@
 #include "radio_fault.h"
 #include "target.h"
 #include "timekeeper.h"
+#include "ui/boot_splash.h"   // S541 S2: a frame between history records / contact scans
 #include "ui/dm_delivery.h"
 #include "ui/dm_ring.h"
 #include "ui/channel_scope.h"   // S509: the per-channel Region / scope model
@@ -674,9 +675,14 @@ void seedKnownKeys() {
   const int total = the_mesh.getTotalContactSlots();
   for (int idx = MAX_ANON_CONTACTS; idx < total; ++idx) {
     ContactInfo ci;
-    if (!the_mesh.getContactByIdx((uint32_t)idx, ci)) continue;
-    if (ci.type == ADV_TYPE_NONE || ci.name[0] == 0) continue;
+    if (!the_mesh.getContactByIdx((uint32_t)idx, ci) ||
+        ci.type == ADV_TYPE_NONE || ci.name[0] == 0) {
+      // S541 S2: the 100-slot contact table is scanned at boot; tick between the library reads.
+      om::ui::splash::tick();
+      continue;
+    }
     s_knownKeys.add(om::ui::KnownKeySet::keyHash(ci.id.pub_key, PUB_KEY_SIZE));
+    om::ui::splash::tick();
   }
   Serial.printf("[mc] known contacts: %d for the new-node notice\n", s_knownKeys.count);
 }
@@ -1958,9 +1964,20 @@ bool contactNameByKey(const uint8_t* key, char* out, size_t cap) {
   const int total = the_mesh.getTotalContactSlots();
   for (int idx = MAX_ANON_CONTACTS; idx < total; ++idx) {
     ContactInfo ci;
-    if (!the_mesh.getContactByIdx((uint32_t)idx, ci)) continue;
-    if (ci.type == ADV_TYPE_NONE || ci.name[0] == 0) continue;
-    if (memcmp(ci.id.pub_key, key, PUB_KEY_SIZE) != 0) continue;
+    if (!the_mesh.getContactByIdx((uint32_t)idx, ci)) {
+      // S541 S2: 100 contact slots x every DM thread is a long scan; tick between the library reads
+      // (no lock is held, and this is not inside the radio).
+      om::ui::splash::tick();
+      continue;
+    }
+    if (ci.type == ADV_TYPE_NONE || ci.name[0] == 0) {
+      om::ui::splash::tick();
+      continue;
+    }
+    if (memcmp(ci.id.pub_key, key, PUB_KEY_SIZE) != 0) {
+      om::ui::splash::tick();
+      continue;
+    }
     snprintf(out, cap, "%s", ci.name);
     return true;
   }
@@ -1968,6 +1985,9 @@ bool contactNameByKey(const uint8_t* key, char* out, size_t cap) {
 }
 
 bool meshHistoryBegin(bool sdOk) {
+  // S541 S2: the store's own scans (directory + one tail per log + every backwards window read)
+  // call this BETWEEN card operations, so the splash keeps animating through the history load.
+  history::store().setIdleTick(&om::ui::splash::tick);
   if (!history::begin(sdOk)) return false;
   history::HistoryStore& hs = history::store();
   int channelMsgs = 0;
@@ -1998,6 +2018,8 @@ bool meshHistoryBegin(bool sdOk) {
       snprintf(m.name, sizeof(m.name), "%s", h.name);
       snprintf(m.text, sizeof(m.text), "%s", h.text);
       ++channelMsgs;
+      // S541 S2: a frame between restored records (no card and no lock is held here).
+      om::ui::splash::tick();
     }
     const int uat = unreadEntryFor(mcChannel(i).hash, true);
     if (uat >= 0) {
@@ -2040,6 +2062,7 @@ bool meshHistoryBegin(bool sdOk) {
       snprintf(m.text, sizeof(m.text), "%s", h.text);
       newestWall = h.wall;
       ++dmMsgs;
+      om::ui::splash::tick();   // S541 S2: between restored DM records
     }
     om::ui::DmThread* t = s_dmRing->thread(thread);
     if (t != nullptr) {

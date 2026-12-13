@@ -18,6 +18,7 @@
 #include "psram_alloc.h"
 #include "radio_stats.h"
 #include "sd_budget.h"   // EST-380: the overlay count is part of the SD open-file budget
+#include "ui/boot_splash.h"  // S541 S2: a frame between the index read's chunks
 #include "ui/map_chrome.h"   // EST-370: the canvas size and centre are one source (the chrome's dot)
 #include "ui/rgb565.h"
 #include "ui/theme.h"
@@ -337,7 +338,20 @@ bool mapBegin() {
     return false;
   }
   Serial.printf("[map] JPEG decoder %u B in PSRAM\n", (unsigned)sizeof(JPEGDEC));
-  if (idx.read(s_index, idxSize) != idxSize) {
+  // S541 S2: the index can be hundreds of KB, so read it in 16 KB chunks and give the splash a
+  // frame BETWEEN chunks. The display is QSPI on SPI3 and the card is SD_MMC in 1-bit mode (board.h:
+  // "SD_MMC 1-bit (CLK 2 / CMD 3 / D0 1)"), so no SPI bus is shared and no transfer is open at the
+  // moment tick() runs; the file handle stays open, which is not a lock.
+  size_t got = 0;
+  constexpr size_t kIndexChunk = 16UL * 1024UL;
+  while (got < idxSize) {
+    const size_t want = (idxSize - got) > kIndexChunk ? kIndexChunk : (idxSize - got);
+    const size_t n = idx.read(s_index + got, want);
+    if (n == 0) break;
+    got += n;
+    om::ui::splash::tick();
+  }
+  if (got != idxSize) {
     Serial.println("[map] index read failed");
     idx.close();
     return false;

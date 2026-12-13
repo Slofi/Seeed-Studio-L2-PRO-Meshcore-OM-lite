@@ -184,11 +184,31 @@ static void testCentre() {
         RptrMapPickHit::Map);
 }
 
+// --- E. S541: the tab bar is not drawn over the picker ------------------------------------------
+static void testTabBarRule() {
+  // Filip (2026-12-13): "the confirmation button on the map ... is not visible/blocked by the
+  // bottom row". The panel is flush with the floor, so it shares the bar's rows; the bar must go.
+  CHECK(!rptrTabBarShown(false, false, true));   // the picker: no bar
+  CHECK(!rptrTabBarShown(true, false, false));   // a confirmation: no bar (it already was not drawn)
+  CHECK(!rptrTabBarShown(false, true, false));   // the keyboard sheet: no bar
+  CHECK(rptrTabBarShown(false, false, false));   // the plain screen: the bar is up
+
+  const Layout& L = l2();
+  const RptrMapPickLayout m = rptrMapPickLayoutFor(L, true);
+  // WHY the rule exists, as arithmetic: the whole Apply/Use-GPS row is inside the bar's band, so a
+  // drawn bar hides it and a live tab hit test eats the tap. If the panel ever moves above the bar,
+  // this fails and the rule should be revisited instead of quietly kept or dropped.
+  CHECK(m.panel.overlaps(L.tabbar));
+  CHECK(m.apply.y >= L.tabbar.y && m.apply.bottom() <= L.tabbar.bottom());
+  CHECK(m.useGps.y >= L.tabbar.y && m.useGps.bottom() <= L.tabbar.bottom());
+}
+
 int main() {
   testBanner();
   testKeys();
   testCross();
   testCentre();
+  testTabBarRule();
   if (g_fail == 0) {
     printf("est393: floor banner, moving key rects, the Map's own cross at (160,133) ok\n");
   }

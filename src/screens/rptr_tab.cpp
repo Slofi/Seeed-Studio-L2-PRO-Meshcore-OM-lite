@@ -1873,6 +1873,9 @@ bool keyboardClose() {
 bool modalOpen() { return g_rptrAskOpen; }
 bool mapPickerOpen() { return g_rptrMapPick; }
 bool mapPickerDragging() { return g_rptrPickDragging; }
+// S541: the drawing's rule, not a second copy of it (ui/rptr_layout.h). The shell reads this before
+// it hit-tests the tab bar, so a tap on the picker's Apply row reaches Apply, never a tab.
+bool tabBarShown() { return ui::rptrTabBarShown(g_rptrAskOpen, g_rptrOsk, g_rptrMapPick); }
 bool listShowing() { return g_rptrList; }
 const char* openNodeName() { return g_rptrNode; }
 

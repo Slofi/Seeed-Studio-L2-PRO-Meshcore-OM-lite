@@ -4153,13 +4153,18 @@ static bool pressTargetAt(int x, int y, om::ui::PressTarget* out) {
 
   // RPTR: same order as handleRptrTap (picker, confirmation, sheet, list, page).
   if (g_tab == 3) {
-    if (!om::rptr_tab::keyboardOpen()) {
+    // S541: the tab bar is hit-tested only while it is DRAWN (rptr_tab::tabBarShown()). Over the
+    // map picker it is not drawn; its rows hold the picker's Apply/Use-GPS keys. The gear and the
+    // fault mark live in the status bar, stay visible over the picker, and keep their targets.
+    if (om::rptr_tab::tabBarShown()) {
       const int tab = L.tabAt(x, y);
       if (tab >= 0) {
         out->kind = om::ui::PressKind::Tab;
         out->rect = L.tab((om::ui::Tab)tab);
         return true;
       }
+    }
+    if (!om::rptr_tab::keyboardOpen()) {
       if (L.radioFaultTap().contains(x, y)) {
         out->kind = om::ui::PressKind::Button;
         out->rect = L.radioFaultTap();
@@ -4251,11 +4256,15 @@ static void handleTap(int x, int y, bool longPress) {
 
   if (!g_settings && g_tab == 3) {
     const om::ui::Layout& L = om::ui::l2();
-    // While the keyboard sheet is up it covers the tab bar and the gear: a tap there must not hit
-    // something the finger cannot see (the chat sheet's rule).
-    if (!om::rptr_tab::keyboardOpen()) {
+    // S541: the tab bar is hit-tested only while it is DRAWN (rptr_tab::tabBarShown()). Over the
+    // map picker it is not drawn, and its rows hold the picker's Apply/Use-GPS keys: a tab hit there
+    // switched tabs instead of confirming the point. The gear and the fault mark are in the status
+    // bar, still visible, and keep their targets; the keyboard sheet covers all of them.
+    if (om::rptr_tab::tabBarShown()) {
       const int tab = L.tabAt(x, y);
       if (tab >= 0) { showTab(tab); return; }
+    }
+    if (!om::rptr_tab::keyboardOpen()) {
       if (L.gearTap().contains(x, y)) { openSettings(3, om::ui::SettingsTab::Rptr); return; }
       if (L.radioFaultTap().contains(x, y)) { showRadioFaultToast(); return; }
     }

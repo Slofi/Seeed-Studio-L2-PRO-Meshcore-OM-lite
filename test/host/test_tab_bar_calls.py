@@ -76,6 +76,22 @@ for name in ("screen_nodes.cpp", "screen_chat.cpp", "screen_map.cpp", "screen_rp
     if "drawTabBar(" not in body:
         problems.append(f"src/ui/{name}: no drawTabBar() call")
 
+# 4. S541: the bar is drawn and hit-tested only while nothing full-frame covers it. Over the RPTR
+#    map picker the bar's rows hold the picker's Apply/Use-GPS keys (test_est393 E proves the
+#    overlap), so a bar drawn there hid the confirmation, and a live tab hit test switched tabs
+#    instead of confirming the point. One rule, two readers: the drawing and the shell.
+rptr_screen = strip_comments((SRC / "ui" / "screen_rptr.cpp").read_text(encoding="utf-8"))
+if "else if (rptrTabBarShown(v.modal, v.osk, v.mapPick))" not in rptr_screen:
+    problems.append(
+        "src/ui/screen_rptr.cpp: drawTabBar is not guarded by rptrTabBarShown(v.modal, v.osk, v.mapPick)"
+    )
+if "bool tabBarShown() { return ui::rptrTabBarShown(g_rptrAskOpen, g_rptrOsk, g_rptrMapPick); }" not in rptr_tab:
+    problems.append("src/screens/rptr_tab.cpp: tabBarShown() does not read the one ui rule")
+if main.count("om::rptr_tab::tabBarShown()") < 2:
+    problems.append(
+        "main.cpp: the RPTR bar is hit-tested without rptr_tab::tabBarShown() in pressTarget and tap"
+    )
+
 if problems:
     for p in problems:
         print("FAIL " + p)

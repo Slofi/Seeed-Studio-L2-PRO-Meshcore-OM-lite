@@ -66,6 +66,15 @@ constexpr int16_t kRptrPickPanelH = 42;
 // EST-400: the "Map pack not open." band's height, centred in the picker's map area. Its width and x
 // come from the layout (m.empty), never from a screen-sized literal in the drawing.
 constexpr int16_t kMapPickEmptyH = 100;
+// S541 (Filip: the picker's confirmation was "not visible / blocked by the bottom row"): the tab bar
+// is up ONLY when nothing full-frame covers it. The picker's panel is flush with the screen floor
+// (EST-393), so the 30 px bar drawn over it covered coordinates and the ENTIRE Apply/Use-GPS row,
+// and the shell's tab hit test swallowed the tap (it switched tabs instead). ONE rule, read by the
+// drawing (screen_rptr.cpp) and by the shell's hit test (rptr_tab::tabBarShown()), so they cannot
+// disagree again.
+constexpr bool rptrTabBarShown(bool modal, bool osk, bool mapPick) {
+  return !modal && !osk && !mapPick;
+}
 
 struct RptrListLayout {
   Rect head;       // "REPEATERS"

@@ -439,7 +439,9 @@ void rptrScreenDraw(const RptrView& v) {
   } else if (v.osk) {
     // The sheet covers the tab bar, exactly like the chat composer's (Filip, S459).
     drawSheet(d, v);
-  } else {
+  } else if (rptrTabBarShown(v.modal, v.osk, v.mapPick)) {
+    // S541: never over the map picker. Its panel is flush with the floor (EST-393), so the bar hid
+    // the Apply row; the same rule gates the shell's tab hit test (rptr_tab::tabBarShown()).
     drawTabBar(d, l2(), v.tabs);
   }
   drawStatusBar(d, l2(), v.status);

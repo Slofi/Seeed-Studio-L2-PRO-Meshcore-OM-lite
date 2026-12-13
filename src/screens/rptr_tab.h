@@ -70,6 +70,10 @@ bool keyboardClose();     // Esc and the tap above the sheet both just close it
 bool modalOpen();         // a confirmation is up
 bool mapPickerOpen();     // the Position page's map picker is the whole frame
 bool mapPickerDragging();
+// S541: true only when the tab bar is on the glass (no confirmation, no keyboard sheet, no map
+// picker). The shell must not hit-test the bar while this is false: the picker's Apply row sits in
+// the bar's rows, so a tab hit there switched tabs instead of confirming the point.
+bool tabBarShown();
 // EST-414: the tab no longer scans when it opens (the Scan chip is the only door), so this getter
 // has no caller left; it stays because it is the tab's own answer to "is the list showing" and a
 // later ticket (a USB status line, a test) may ask it.

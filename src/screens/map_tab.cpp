@@ -42,6 +42,9 @@ uint32_t s_traceWorstUs = 0;     // the slowest one
 int32_t s_traceSelfLatE6 = 0;    // our fix, else the last position we knew
 int32_t s_traceSelfLonE6 = 0;
 bool s_traceSelfKnown = false;
+// S541 round B: the one pinned path (micro-degrees). Deliberately NOT the trace queue: this store
+// keeps 32 hops plus the two ends and survives leaving the Map; a new "Show on map" replaces it.
+ui::PinnedPath s_pinnedPath;
 // EST-409: the three ways a route can vanish before it is queued, counted by reason and printed in
 // traceCostLine(). A silent drop made "the trace did not show" indistinguishable from "traces off".
 uint32_t s_traceDropped = 0;
@@ -260,6 +263,30 @@ void traceSeedFromRing() {
 void traceSeedFromRing() {}
 #endif  // OM_ENABLE_MESH
 
+// S541 round B: one path hash -> the repeater contact (name, position, coordinates). The SAME contact
+// cache the markers and traces use, and the same rule as meshPathHopName: only repeaters with a key
+// match. False means the hash matched no contact at all ("unknown" in the window).
+bool pathHopLookup(void*, const uint8_t* hash, uint8_t len, ui::PathHopContact* out) {
+  if (hash == nullptr || out == nullptr || len < 1 || len > 3) return false;
+#if defined(OM_ENABLE_MESH)
+  contactsEnsure();
+  const MeshContact* list = s_contacts.rows();
+  const int n = s_contacts.count();
+  for (int i = 0; i < n; ++i) {
+    if (list[i].type != 2 || !list[i].has_key) continue;
+    if (memcmp(list[i].pub_key, hash, len) != 0) continue;
+    out->name = list[i].name;
+    out->hasPos = list[i].has_pos;
+    out->latE6 = list[i].lat_e6;
+    out->lonE6 = list[i].lon_e6;
+    return true;
+  }
+#else
+  (void)len;
+#endif
+  return false;
+}
+
 const char* contactTypeName(uint8_t type) {
   return type == 2 ? "repeater" : (type == 3 ? "room" : (type == 4 ? "sensor" : "client"));
 }
@@ -361,6 +388,29 @@ void build(ui::MapView& v, bool sampleTrace) {
                   ui::kMapMaxMarkers);
   }
 #endif
+  // S541 round B: project the pinned path through THIS frame's view. The store is micro-degrees, so
+  // a drag, a zoom button, a CardKB pan/zoom or the bars' slide moves the path with the map. A pack
+  // that is not open projects nothing, but the store is never dropped.
+  if (s_pinnedPath.set) {
+    v.pinned.live = true;
+    v.pinned.count = 0;
+    for (int i = 0; i < s_pinnedPath.count; ++i) {
+      int x = 0, y = 0;
+      if (!om::mapProject((double)s_pinnedPath.pts[i].latE6 / 1e6,
+                          (double)s_pinnedPath.pts[i].lonE6 / 1e6, x, y)) {
+        v.pinned.live = false;
+        v.pinned.count = 0;
+        break;
+      }
+      ui::MapPinnedPoint& q = v.pinned.pts[v.pinned.count];
+      q.x = (int32_t)x;   // S541 review: no int16 cast, the draw clips
+      q.y = (int32_t)y;
+      q.kind = s_pinnedPath.pts[i].kind;
+      snprintf(q.name, sizeof(q.name), "%s", s_pinnedPath.pts[i].name);
+      v.pinned.gapBefore[v.pinned.count] = s_pinnedPath.gapBefore[i];
+      ++v.pinned.count;
+    }
+  }
   // EST-409: the selection is NOT cleared here. build() is a query from pressTarget() and tap(), so a
   // touch-down used to clear it; and a marker panned off the canvas must keep its callout, which comes
   // back when it is panned back. Only an explicit tap elsewhere clears it (the Map case in tap()).
@@ -523,6 +573,43 @@ void showPoint(double lat, double lon, const char* name) {
   s_lock = false;
   select(name);
   om::mapSetView(lat, lon, om::mapZoom());
+}
+
+// S541 round B: the message's path bytes + the same contact facts the window will show. The sender's
+// position comes from its contact; our own point is the trace store's own fix (s_traceSelf), not a
+// second GPS read.
+void buildPathWindow(const char* sender, const uint8_t* path, uint8_t hashSize, uint8_t hops,
+                     ui::PathWindowModel* out) {
+  if (out == nullptr) return;
+  bool senderHasPos = false;
+  int32_t senderLatE6 = 0;
+  int32_t senderLonE6 = 0;
+#if defined(OM_ENABLE_MESH)
+  MeshContact sc{};
+  if (sender != nullptr && sender[0] != 0 && om::meshContactByName(sender, &sc) && sc.has_pos) {
+    senderHasPos = true;
+    senderLatE6 = sc.lat_e6;
+    senderLonE6 = sc.lon_e6;
+  }
+#endif
+  traceRememberSelf();
+  ui::pathWindowBuild(out, path, hashSize, hops, pathHopLookup, nullptr, sender, senderHasPos,
+                      senderLatE6, senderLonE6, s_traceSelfKnown, s_traceSelfLatE6, s_traceSelfLonE6);
+}
+
+// S541 round B: pin the window's route on the Map. The store keeps micro-degrees; the view is fitted
+// to every drawn point with 16 px of air (the Map's own zoom range, highest that fits), and the
+// follow lock is dropped as showPoint() drops it. Counts only in the log (rule 9).
+void pinPath(const ui::PathWindowModel& w) {
+  ui::pathPinnedBuild(w, &s_pinnedPath);
+  if (!s_pinnedPath.set) return;
+  const ui::PathFitView fit = ui::pathFitView(s_pinnedPath, om::kMapZoomMin, om::kMapZoomMax,
+                                              ui::kMapCanvasW, ui::kMapCanvasH, 16);
+  if (fit.valid) om::mapSetView(fit.lat, fit.lon, fit.zoom);
+  s_lock = false;
+  clearSelection();
+  Serial.printf("[map] path pinned: %u hops, %d drawn, %u gaps\n", (unsigned)w.hopCount,
+                s_pinnedPath.count, (unsigned)s_pinnedPath.gaps);
 }
 
 void enter() {
@@ -691,6 +778,14 @@ bool tap(int x, int y) {
       const bool hidden = s_layers.tabsHidden();
       Serial.printf("[map] bars %s\n", hidden ? "hidden" : "shown");
       slideBars(hidden);
+      return true;
+    }
+    case ui::MapHitKind::PathClose: {
+      // S541 round B: the one way to remove a pinned path. The redraw paints the map without the
+      // line, its dots and the X itself (v.pinned.live is false now).
+      s_pinnedPath = ui::PinnedPath();
+      Serial.println("[map] path unpinned");
+      draw();
       return true;
     }
     case ui::MapHitKind::Marker: {

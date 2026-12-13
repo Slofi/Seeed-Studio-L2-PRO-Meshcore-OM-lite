@@ -30,6 +30,14 @@ namespace om {
 namespace ui {
 namespace {
 
+// S541 round B: the pinned path's drawing numbers. The line is the ticket's 3 px, the hop dot is a
+// little larger than a contact marker so the route reads over the topo, and the sender's ring is not
+// filled (it marks the near end of the packet, not a relay). The X's arms are 4 px.
+constexpr int kPinnedPathLineW = 3;
+constexpr int16_t kPinnedHopDotR = 3;
+constexpr int16_t kPinnedSenderRingR = 5;
+constexpr int16_t kPinnedCloseArm = 4;
+
 // EST-372: a tab coming out of the right edge. The rounded left corners are the visible ones; the
 // rectangle is extended past the screen by the radius, so the right corners are clipped away and
 // the visible right side is square with no border and no gap. One call for the fill and the edge.
@@ -241,6 +249,76 @@ void drawTrace(lgfx::LovyanGFX* d, const TraceFrame& f, bool movingOnly) {
   }
 }
 
+// S541 round B: the pinned path's line, 3 px solid in the accent colour. A gap (a hop with no known
+// position) breaks the chain: blendLine is never called across it. The points are this frame's
+// projection of the micro-degree store, so a pan/zoom/slide moves the line with the map.
+constexpr int32_t kPinnedClipMargin = 8;    // S541 review: lines clipped just past the edge
+constexpr int32_t kPinnedMarkMargin = 64;   // marks/labels this far off the edge may still show
+
+void drawPinnedPathLines(lgfx::LovyanGFX* d, const MapPinnedPath& p) {
+  const int32_t fw = (int32_t)d->width(), fh = (int32_t)d->height();
+  for (int i = 1; i < p.count; ++i) {
+    if (p.gapBefore[i]) continue;
+    int32_t x0 = p.pts[i - 1].x, y0 = p.pts[i - 1].y, x1 = p.pts[i].x, y1 = p.pts[i].y;
+    // S541 review: clip first (a zoomed-in long route is far past the screen; see pathClipSegment).
+    if (!pathClipSegment(x0, y0, x1, y1, -kPinnedClipMargin, -kPinnedClipMargin,
+                         fw + kPinnedClipMargin, fh + kPinnedClipMargin)) {
+      continue;
+    }
+    blendLine(d, (int)x0, (int)y0, (int)x1, (int)y1, kAcc, 255, kPinnedPathLineW);
+  }
+}
+
+// S541 round B: the pinned path's marks. A ring at the sender (not filled), a filled dot at each
+// positioned hop with its short name (the Map's own label style), and NOTHING at us: our own marker
+// is the Map's own white dot / gold pin, drawn by the marker loop. This runs after the markers so the
+// path's own dots and labels are never buried under an older contact label.
+void drawPinnedPathMarks(lgfx::LovyanGFX* d, const MapPinnedPath& p) {
+  for (int i = 0; i < p.count; ++i) {
+    const MapPinnedPoint& q = p.pts[i];
+    const PathPointKind kind = (PathPointKind)q.kind;
+    if (kind == PathPointKind::Self) continue;
+    // S541 review: a mark off the screen (32-bit coordinates) is not drawn; its label could reach in
+    // by at most ~60 px, hence the margin.
+    if (q.x < -kPinnedMarkMargin || q.y < -kPinnedMarkMargin ||
+        q.x > (int32_t)d->width() + kPinnedMarkMargin || q.y > (int32_t)d->height() + kPinnedMarkMargin) {
+      continue;
+    }
+    if (kind == PathPointKind::Sender) {
+      d->drawCircle(q.x, q.y, kPinnedSenderRingR, kAcc);
+      d->drawCircle(q.x, q.y, (int16_t)(kPinnedSenderRingR - 1), kAcc);
+      continue;
+    }
+    d->fillCircle(q.x, q.y, kPinnedHopDotR, kAcc);
+    d->drawCircle(q.x, q.y, kPinnedHopDotR, kScreen);
+    if (q.name[0] == 0) continue;
+    setRole(d, FontRole::MonoMeta);
+    const int w = measureText(d, FontRole::MonoMeta, q.name, (int)strlen(q.name));
+    const int lx = q.x - w / 2;
+    const int ly = q.y + 11;
+    d->fillRect(lx - 2, ly - 5, w + 4, 10, kMapBg);
+    drawTextLeft(d, FontRole::MonoMeta, kInk, kMapBg, lx, ly, q.name);
+  }
+}
+
+// S541 round B: the pinned path's X: a 22 px round button drawn with vector lines (the faces need no
+// glyph), a kPanel plate and kLine edge like the other Map chrome. Its tap target is kTapMin and comes
+// from mapChromeFor(), so the pressed look and the tap cover the same pixels (EST-390).
+void drawPinnedClose(lgfx::LovyanGFX* d, const MapChrome& c) {
+  const int cx = c.pathClose.x + c.pathClose.w / 2;
+  const int cy = c.pathClose.y + c.pathClose.h / 2;
+  d->fillCircle(cx, cy, (int16_t)(kMapPathCloseD / 2), kPanel);
+  d->drawCircle(cx, cy, (int16_t)(kMapPathCloseD / 2), kLine);
+  const int a = kPinnedCloseArm;
+  for (int o = 0; o < 2; ++o) {
+    d->drawLine((int16_t)(cx - a + o), (int16_t)(cy - a), (int16_t)(cx + a + o),
+                (int16_t)(cy + a), kInk);
+    d->drawLine((int16_t)(cx - a + o), (int16_t)(cy + a), (int16_t)(cx + a + o),
+                (int16_t)(cy - a), kInk);
+  }
+}
+
+
 // EST-374: the hide/show chip. kPanel fill, kLine edge, rounded; inside it the chevron in kInk. On
 // the chip's top-left corner a 6 px gold dot while a chat has something unread AND the bars are
 // hidden (shown, the bottom bar's own badge says it). The dot's first row is the map area's first
@@ -397,6 +475,9 @@ void drawMapFrame(const MapView& v, bool freshTiles, const MapSlideFrame* slide)
   }
 
   // The route belongs under the markers; the moving dot goes on top of them (below).
+  // S541 round B: the pinned path's line is under everything the animation and the markers draw, so
+  // an animated trace keeps working ON TOP of it; its dots and labels are painted after the markers.
+  if (v.pinned.live) drawPinnedPathLines(d, v.pinned);
   if (!v.trace.direct) drawTrace(d, v.trace, false);
 
   // EST-372: the centre cross, above the tiles and the route, below the markers and the tabs.
@@ -426,6 +507,10 @@ void drawMapFrame(const MapView& v, bool freshTiles, const MapSlideFrame* slide)
       drawTextLeft(d, FontRole::MonoMeta, m.selected ? kAccInk : kInk, kMapBg, lx, ly, m.name);
     }
   }
+
+  // S541 round B: the pinned path's dots, sender ring and hop labels, above the contact markers and
+  // below the moving trace dot (which is drawn next).
+  if (v.pinned.live) drawPinnedPathMarks(d, v.pinned);
 
   // The moving dot, its tail and the direct-arrival ring ride above markers and labels.
   if (v.trace.direct) drawTrace(d, v.trace, false);
@@ -457,6 +542,11 @@ void drawMapFrame(const MapView& v, bool freshTiles, const MapSlideFrame* slide)
     drawTabFace(d, c, v, 0);
   }
 
+  // S541 round B: the pinned path's X, on the map's first row at the top-right. It is drawn above the
+  // map, below the status bar, and its rectangle is clear of the chip, the zN label and the tab column
+  // (mapChromeFor guarantees it), so it never covers existing chrome.
+  if (!c.pathClose.empty()) drawPinnedClose(d, c);
+
   // EST-374: the bottom page bar. Shown it is the real bar; hidden it is the 3 px strip; mid-slide
   // it is the real bar `barDy` rows lower, clipped by the screen floor.
   if (slide != nullptr) {
@@ -487,7 +577,7 @@ void drawMapFrame(const MapView& v, bool freshTiles, const MapSlideFrame* slide)
 }  // namespace
 
 MapChrome mapScreenChrome(const MapView& v) {
-  return mapChromeFor(l2(), v.callout, v.tabsHidden);
+  return mapChromeFor(l2(), v.callout, v.tabsHidden, v.pinned.live);
 }
 
 void mapScreenDraw(const MapView& v) { drawMapFrame(v, true, nullptr); }

@@ -535,7 +535,8 @@ void drawSheetHead(lgfx::LovyanGFX* d, const ChatView& v, const ChatMsgView& m,
 }
 
 // One action row: the label on the left, an optional mono value on the right (the path, the repeat
-// count), and the 1 px row line the mock uses between rows.
+// count), and the 1 px row line the mock uses between rows. S541 round B: a row that opens something
+// (the Path row) also carries the right chevron; its value keeps the room to the chevron's left.
 void drawSheetRow(lgfx::LovyanGFX* d, const Rect& r, const SheetRow& row, int heard) {
   char heardText[8];
   const char* value = row.value;
@@ -543,17 +544,21 @@ void drawSheetRow(lgfx::LovyanGFX* d, const Rect& r, const SheetRow& row, int he
     snprintf(heardText, sizeof(heardText), "%d", heard < 0 ? 0 : heard);
     value = heardText;
   }
+  const bool opens = row.action == SheetAction::Path;
+  const int chevronRoom = opens ? kSelChevronW + kSheetGap : 0;
   const int cy = r.y + r.h / 2;
   const int labelW = textWidth(d, FontRole::SansBody, row.label);
   drawTextLeft(d, FontRole::SansBody, kInk, kSheet, r.x, cy, row.label);
   if (value != nullptr && value[0] != 0) {
-    const int room = r.w - labelW - kSheetGap;
+    const int room = r.w - labelW - kSheetGap - chevronRoom;
     if (room > 0) {
       const int w = textWidth(d, FontRole::MonoMeta, value);
-      const int x = r.right() - (w <= room ? w : room);
+      const int right = r.right() - chevronRoom;
+      const int x = right - (w <= room ? w : room);
       drawTextEllipsis(d, FontRole::MonoMeta, kDim, kSheet, x, cy, room, value);
     }
   }
+  if (opens) drawChevron(d, r.right() - kSelChevronW - 2, cy, kDim, false, true);
   d->drawFastHLine(r.x, r.bottom() - 1, r.w, kRowLine);
 }
 
@@ -573,6 +578,61 @@ void drawMessageSheet(lgfx::LovyanGFX* d, const ChatView& v) {
   d->drawFastHLine(g.panel.x, g.panel.y, g.panel.w, kLine);
   drawSheetHead(d, v, v.msgs[v.menuMsg], g);
   for (int i = 0; i < n; ++i) drawSheetRow(d, g.rows[i], rows[i], v.menuHeard);
+}
+
+// S541 round B: the Path window. Same bottom-sheet style as the message sheet (same panel, radius,
+// header rows, tap outside closes it), with a scrolling hop list and the command pinned at the floor.
+// The model is the shell's copy, so the chat ring may shift under an open window without changing it.
+void drawPathWindow(lgfx::LovyanGFX* d, const ChatView& v) {
+  if (v.pathWin == nullptr || !v.pathWinOpen) return;
+  const PathWindowModel& m = *v.pathWin;
+  const PathWindowLayout g = pathWindowLayout(l2(), m.hopCount);
+  d->fillRoundRect(g.panel.x, g.panel.y, g.panel.w, (int16_t)(g.panel.h + kSheetRadius),
+                   kSheetRadius, kSheet);
+  d->drawFastHLine(g.panel.x, g.panel.y, g.panel.w, kLine);
+
+  char head[40];
+  char sub[64];
+  pathWindowHeadline(m, head, sizeof(head));
+  pathWindowSubtitle(m, sub, sizeof(sub));
+  drawTextLeft(d, FontRole::SansBody, kInk, kSheet, g.head.x, g.head.y + kSheetLine1Cy, head);
+  drawTextLeft(d, FontRole::MonoMeta, kDim, kSheet, g.head.x, g.head.y + kSheetLine2Cy, sub);
+  d->drawFastHLine(g.head.x, g.head.bottom() - 1, g.head.w, kLine);
+
+  // The hop rows, clipped to the list viewport. One row: the number, the name and the dim note.
+  d->setClipRect(g.list.x, g.list.y, g.list.w, g.list.h);
+  for (int i = 0; i < m.hopCount; ++i) {
+    const Rect r = pathWindowRowRect(g, v.pathWinScroll, i);
+    if (r.bottom() <= g.list.y || r.y >= g.list.bottom()) continue;
+    const int cy = r.y + r.h / 2;
+    char num[8];
+    snprintf(num, sizeof(num), "%d.", i + 1);
+    drawTextLeft(d, FontRole::MonoMeta, kDim, kSheet, r.x, cy, num);
+    const int numW = textWidth(d, FontRole::MonoMeta, num);
+    const char* state = pathHopStateText(m.hops[i].state);
+    const int stateW = state[0] != 0 ? textWidth(d, FontRole::MonoMeta, state) : 0;
+    const int nameX = r.x + numW + kSheetGap;
+    const int nameRoom = r.right() - nameX - (stateW > 0 ? stateW + kSheetGap : 0);
+    if (nameRoom > 0) {
+      drawTextEllipsis(d, FontRole::SansBody, kInk, kSheet, nameX, cy, nameRoom, m.hops[i].name);
+    }
+    if (stateW > 0) {
+      drawTextRight(d, FontRole::MonoMeta, kDim, kSheet, r.right(), cy, state);
+    }
+    d->drawFastHLine(r.x, r.bottom() - 1, r.w, kRowLine);
+  }
+  d->clearClipRect();
+
+  const int contentH = m.hopCount * kSheetRowH;
+  const int maxScroll = pathWindowMaxScroll(g, m.hopCount);
+  drawScrollIndicator(d, scrollIndicatorFor(g.list, contentH, g.list.h, v.pathWinScroll, maxScroll,
+                                           false));
+
+  // The floor row: the command, or the reason there is no command (dim, and it does nothing).
+  const bool enabled = pathWindowFooterEnabled(m);
+  d->drawFastHLine(g.footer.x, g.footer.y, g.footer.w, kLine);
+  drawTextLeft(d, FontRole::SansBody, enabled ? kAcc : kDim, kSheet, g.footer.x,
+               g.footer.y + g.footer.h / 2, pathWindowFooterText(m));
 }
 
 }  // namespace
@@ -614,8 +674,10 @@ void chatScreenDraw(const ChatView& v) {
   else drawCompose(d, v, g);
   // The sheet covers the bottom edge, so the tab bar is not drawn while it is open (mock .kb-open).
   if (!v.osk) drawTabBar(d, L, v.tabs);
-  // The message sheet is last: the mock's bottom sheet sits over the tab bar.
-  if (v.menuMsg >= 0) drawMessageSheet(d, v);
+  // The message sheet / path window is last: the mock's bottom sheet sits over the tab bar. They are
+  // never open together (tapping Path closes the sheet and opens the window).
+  if (v.pathWinOpen) drawPathWindow(d, v);
+  else if (v.menuMsg >= 0) drawMessageSheet(d, v);
 
   // The channel list and its pages are still the old screens and share this frame; leave them the
   // 12 px default font the old drawing code expects.
@@ -645,6 +707,24 @@ void chatSheetDraw(const ChatView& v) {
 ChatHitResult chatScreenHit(const ChatView& v, int x, int y) {
   ChatHitResult r;
   const ChatLayout g = chatLayoutFor(l2(), v.osk, v.replySeq != 0, v.nums, v.selector);
+
+  // S541 round B: the path window owns the screen while it is open. The floor row is the only action
+  // (and only when a line can be drawn); a hop row and the header consume the tap; a point outside
+  // the panel is the shell's close-on-press case, reported here for the release path too.
+  if (v.pathWinOpen && v.pathWin != nullptr) {
+    const PathWindowLayout pw = pathWindowLayout(l2(), v.pathWin->hopCount);
+    if (!pw.panel.contains(x, y)) {
+      r.hit = ChatHit::PathClose;
+      return r;
+    }
+    if (pw.footer.contains(x, y)) {
+      r.hit = pathWindowFooterEnabled(*v.pathWin) ? ChatHit::PathShowMap : ChatHit::PathHop;
+      return r;
+    }
+    r.hit = ChatHit::PathHop;
+    r.index = pathWindowRowAt(pw, v.pathWinScroll, v.pathWin->hopCount, x, y);
+    return r;
+  }
 
   // The message sheet swallows the screen: a row is its action, a touch on its header or inside its
   // panel closes it. A touch OUTSIDE it never gets here: the shell closes the sheet on that press and
@@ -819,6 +899,24 @@ PressTarget chatPressTarget(const ChatView& v, int x, int y) {
   const ChatHitResult h = chatScreenHit(v, x, y);
   const ChatLayout g = chatLayoutFor(l2(), v.osk, v.replySeq != 0, v.nums, v.selector);
   switch (h.hit) {
+    // S541 round B: the path window's one action and its hop rows. The pressed plate is exactly the
+    // rectangle the release-time hit test answered (the visible slice of a scrolled row).
+    case ChatHit::PathShowMap: {
+      if (v.pathWin == nullptr) return t;
+      const PathWindowLayout pw = pathWindowLayout(l2(), v.pathWin->hopCount);
+      t.kind = PressKind::Row;
+      t.rect = pw.footer;
+      return t;
+    }
+    case ChatHit::PathHop: {
+      if (v.pathWin == nullptr || h.index < 0) return t;
+      const PathWindowLayout pw = pathWindowLayout(l2(), v.pathWin->hopCount);
+      const Rect row = pathWindowRowVisible(pw, v.pathWinScroll, h.index);
+      if (row.empty()) return t;
+      t.kind = PressKind::Row;
+      t.rect = row;
+      return t;
+    }
     case ChatHit::Key:
       // keyHit is the tap target (the outer keys reach the screen edges); the bubble is centred on
       // the drawn key and knows the draft line so it never covers it.

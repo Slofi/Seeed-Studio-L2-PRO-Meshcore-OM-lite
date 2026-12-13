@@ -508,10 +508,17 @@ EmojiPadHit emojiPadHit(const EmojiPadLayout& e, int x, int y) {
 }
 
 ChatOverlayPress chatOverlayPress(const ChatLayout& g, bool menuOpen, const Rect& menuPanel,
-                                  int x, int y, bool advertOpen, const Rect& advertMenu) {
+                                  int x, int y, bool advertOpen, const Rect& advertMenu,
+                                  bool pathOpen, const Rect& pathPanel) {
   ChatOverlayPress p;
-  // The order is the drawing order: the message sheet sits over everything (screen_chat draws it
-  // last), then the ADVERT dropdown, then the selector over the message band, then the keyboard.
+  // The order is the drawing order: the path window or the message sheet sits over everything
+  // (screen_chat draws the open one last; they are never open together), then the ADVERT dropdown,
+  // then the selector over the message band, then the keyboard.
+  if (pathOpen) {
+    p.overlay = ChatOverlay::PathWindow;
+    p.inside = pathPanel.contains(x, y);
+    return p;
+  }
   if (menuOpen) {
     p.overlay = ChatOverlay::MessageSheet;
     p.inside = menuPanel.contains(x, y);

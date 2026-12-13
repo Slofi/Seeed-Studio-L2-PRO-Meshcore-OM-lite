@@ -206,7 +206,7 @@ inline bool chatSheetClosesAt(const ChatLayout& g, int x, int y) {
 // press's release and any drag that follows it must not press what was behind (Filip, 2026-11-10: "I
 // pressed away, in the chat area, and it opened a chat menu"). Only the next new press may act on what
 // is behind.
-enum class ChatOverlay : uint8_t { None = 0, Keyboard, Selector, AdvertMenu, MessageSheet };
+enum class ChatOverlay : uint8_t { None = 0, Keyboard, Selector, AdvertMenu, MessageSheet, PathWindow };
 
 struct ChatOverlayPress {
   ChatOverlay overlay = ChatOverlay::None;
@@ -219,7 +219,8 @@ struct ChatOverlayPress {
 // new trailing parameters default to closed/empty, so existing callers keep their meaning.
 ChatOverlayPress chatOverlayPress(const ChatLayout& g, bool menuOpen, const Rect& menuPanel,
                                   int x, int y, bool advertOpen = false,
-                                  const Rect& advertMenu = Rect{});
+                                  const Rect& advertMenu = Rect{}, bool pathOpen = false,
+                                  const Rect& pathPanel = Rect{});
 
 // --- the chat selector arithmetic ---------------------------------------------------------------
 // The list holds a "Channels" label, one row per channel, a "Direct messages" label and either one

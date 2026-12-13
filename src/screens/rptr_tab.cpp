@@ -623,7 +623,30 @@ static void rptrTakeReply(const om::RptrReply& rep) {
     const uint8_t kind = g_rptrInFlightKind;
     g_rptrInFlightKind = 0xFF;
     g_rptrInFlight[0] = 0;
-    if (kind == kRptrOutWrite && g_rptrApplyPending && g_rptrApplyWritesLeft > 0) {
+    // S541 (round A, moved up in Claude's review): an answer to a pending "Advert now" command is
+    // matched by its command name FIRST. Behind the Apply branch, an advert answered during an Apply
+    // was counted as one of the Apply's writes and the advert row never reported.
+    int advIdx = -1;
+    if (kind == kRptrOutWrite) {
+      for (int i = 0; i < om::rptr::kAdvertNowRows; ++i) {
+        if (g_rptrAdvertPending[i] && strcmp(rep.cmd, om::rptr::advertNowCommand((uint8_t)i)) == 0) {
+          advIdx = i;
+        }
+      }
+    }
+    if (advIdx >= 0) {
+      g_rptrAdvertPending[advIdx] = false;
+      if (om::rptr::answerOk(rep.text)) {
+        snprintf(g_rptrResult, sizeof(g_rptrResult), "Advert sent (%s)",
+                 om::rptr::advertNowWord((uint8_t)advIdx));
+        g_rptrResultOk = true;
+      } else {
+        om::rptr::answerPlainText(rep.text, g_rptrResult, sizeof(g_rptrResult));
+        g_rptrResultOk = false;
+      }
+      g_rptrResultPending = false;
+      g_rptrDirty = true;
+    } else if (kind == kRptrOutWrite && g_rptrApplyPending && g_rptrApplyWritesLeft > 0) {
       --g_rptrApplyWritesLeft;
       if (!om::rptr::answerOk(rep.text)) {
         g_rptrApplyErr = true;
@@ -637,27 +660,6 @@ static void rptrTakeReply(const om::RptrReply& rep) {
         g_rptrClockSent = 0;
       }
       rptrCheckApplyDone();
-    } else if (kind == kRptrOutWrite) {
-      // S541: the Advertising page's answer, named by the command it answers (the two differ), so a
-      // second row queued behind the first never steals it. OK says so in the page's own words;
-      // anything else is the repeater's own text, exactly as Apply reports it.
-      int idx = -1;
-      for (int i = 0; i < om::rptr::kAdvertNowRows; ++i) {
-        if (strcmp(rep.cmd, om::rptr::advertNowCommand((uint8_t)i)) == 0) idx = i;
-      }
-      if (idx >= 0 && g_rptrAdvertPending[idx]) {
-        g_rptrAdvertPending[idx] = false;
-        if (om::rptr::answerOk(rep.text)) {
-          snprintf(g_rptrResult, sizeof(g_rptrResult), "Advert sent (%s)",
-                   om::rptr::advertNowWord((uint8_t)idx));
-          g_rptrResultOk = true;
-        } else {
-          om::rptr::answerPlainText(rep.text, g_rptrResult, sizeof(g_rptrResult));
-          g_rptrResultOk = false;
-        }
-        g_rptrResultPending = false;
-        g_rptrDirty = true;
-      }
     }
   }
   if (rep.kind == (uint8_t)om::RptrReplyKind::Error) {

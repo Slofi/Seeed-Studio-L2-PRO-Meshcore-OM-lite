@@ -15,10 +15,27 @@
 #include "ui/layout.h"
 #include "ui/map_chrome.h"
 #include "ui/map_trace.h"
+#include "ui/path_window.h"
 #include "ui/widgets.h"
 
 namespace om {
 namespace ui {
+
+// S541 round B: the pinned path, projected into THIS frame's view. The store itself keeps
+// micro-degrees (map_tab.cpp); a MapPinnedPoint only exists for one draw, exactly like TracePt.
+struct MapPinnedPoint {
+  int32_t x = 0;   // S541 review: 32-bit, a far hop at a high zoom lies past int16 (clipped at draw)
+  int32_t y = 0;
+  uint8_t kind = (uint8_t)PathPointKind::Hop;
+  char name[kPathShortNameCap] = "";
+};
+
+struct MapPinnedPath {
+  bool live = false;
+  int count = 0;
+  MapPinnedPoint pts[kPathPinnedMaxPoints];
+  bool gapBefore[kPathPinnedMaxPoints] = {};
+};
 
 struct MapView {
   StatusModel status;
@@ -44,6 +61,8 @@ struct MapView {
   // full-height all along); the state comes from the saved layer store and drives both groups.
   bool tabsHidden = false;
   TraceFrame trace;
+  // S541 round B: the pinned path (empty when none). Projected by map_tab::build() every frame.
+  MapPinnedPath pinned;
 };
 
 // The chrome for this view. Drawing and the tap test both come from this one call.

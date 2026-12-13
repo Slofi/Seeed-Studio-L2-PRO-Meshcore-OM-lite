@@ -15,7 +15,7 @@
 namespace om {
 namespace ui {
 
-MapChrome mapChromeFor(const Layout& L, bool selected, bool tabsHidden) {
+MapChrome mapChromeFor(const Layout& L, bool selected, bool tabsHidden, bool pathPinned) {
   MapChrome c;
   const int16_t w = L.width;
   // EST-374: the tile canvas now runs from the status bar's bottom row to the screen's floor. The
@@ -37,6 +37,16 @@ MapChrome mapChromeFor(const Layout& L, bool selected, bool tabsHidden) {
   c.zoomLabel = Rect{(int16_t)(c.chip.x - kMapChipGap - kMapZoomLabelW),
                      (int16_t)(c.chip.y + (kMapChipSize - kMapZoomLabelH) / 2), kMapZoomLabelW,
                      kMapZoomLabelH};
+
+  // S541 round B: the pinned path's X. It sits on the map's first row (under the status bar), at the
+  // top-right, immediately LEFT of the zN label: the chip's target starts at x 290, the label ends at
+  // x 275, so the 22 px circle and its kTapMin target stay clear of both, in BOTH tab-column states
+  // (the hidden column is at the same x, below y 54). The target is the one shared tapRectAround().
+  if (pathPinned) {
+    c.pathClose = Rect{(int16_t)(c.zoomLabel.x - kMapPathCloseGap - kMapPathCloseD),
+                       (int16_t)L.status.bottom(), kMapPathCloseD, kMapPathCloseD};
+    c.pathCloseTap = tapRectAround(c.pathClose, c.view, -32768, c.zoomLabel.x);
+  }
 
   // Five tabs, bottom up: zoom out, zoom in, follow, Traces, Names. The right edge is the screen
   // edge (drawing rounds the left corners only and leaves the right square). The height is what is
@@ -146,6 +156,12 @@ MapHit mapHitAt(const MapChrome& c, const MapMarker* markers, int count, int x, 
   // finger; a marker only answers where nothing is drawn over it. The old order put markers first,
   // so a repeater under the "-" tab opened its pop-up instead of zooming out.
   if (c.chipTap.contains(x, y)) { hit.kind = MapHitKind::TabsToggle; return hit; }
+  // S541 round B: the pinned path's X, drawn over the map at the top-right. Only present while a
+  // path is pinned (mapChromeFor leaves it empty otherwise).
+  if (!c.pathCloseTap.empty() && c.pathCloseTap.contains(x, y)) {
+    hit.kind = MapHitKind::PathClose;
+    return hit;
+  }
 
   // EST-373/374: the tabs and their tap zones are ONE list, built from the rectangles the screen
   // draws. Shown they answer their own kind; hidden their only pixels are the 6 px slivers, and a

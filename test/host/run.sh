@@ -102,7 +102,9 @@ BIN71="$(mktemp /tmp/om-lite-chat-redraw.XXXXXX)"
 BIN72="$(mktemp /tmp/om-lite-s509.XXXXXX)"
 BIN73="$(mktemp /tmp/om-lite-est517.XXXXXX)"
 BIN74="$(mktemp /tmp/om-lite-est517size.XXXXXX)"
-trap 'rm -f "$BIN" "$BIN2" "$BIN3" "$BIN4" "$BIN5" "$BIN6" "$BIN7" "$BIN8" "$BIN9" "$BIN10" "$BIN11" "$BIN12" "$BIN13" "$BIN14" "$BIN15" "$BIN16" "$BIN17" "$BIN18" "$BIN19" "$BIN20" "$BIN21" "$BIN22" "$BIN23" "$BIN24" "$BIN25" "$BIN26" "$BIN27" "$BIN28" "$BIN29" "$BIN30" "$BIN31" "$BIN32" "$BIN33" "$BIN34" "$BIN35" "$BIN36" "$BIN37" "$BIN38" "$BIN39" "$BIN40" "$BIN41" "$BIN42" "$BIN43" "$BIN44" "$BIN45" "$BIN46" "$BIN47" "$BIN48" "$BIN49" "$BIN50" "$BIN51" "$BIN52" "$BIN53" "$BIN54" "$BIN55" "$BIN56" "$BIN57" "$BIN58" "$BIN59" "$BIN60" "$BIN61" "$BIN62" "$BIN63" "$BIN64" "$BIN65" "$BIN66" "$BIN67" "$BIN68" "$BIN69" "$BIN70" "$BIN71" "$BIN72" "$BIN73" "$BIN74"' EXIT
+BIN75="$(mktemp /tmp/om-lite-s541path.XXXXXX)"
+BIN75R="$(mktemp /tmp/om-lite-s541review.XXXXXX)"
+trap 'rm -f "$BIN" "$BIN2" "$BIN3" "$BIN4" "$BIN5" "$BIN6" "$BIN7" "$BIN8" "$BIN9" "$BIN10" "$BIN11" "$BIN12" "$BIN13" "$BIN14" "$BIN15" "$BIN16" "$BIN17" "$BIN18" "$BIN19" "$BIN20" "$BIN21" "$BIN22" "$BIN23" "$BIN24" "$BIN25" "$BIN26" "$BIN27" "$BIN28" "$BIN29" "$BIN30" "$BIN31" "$BIN32" "$BIN33" "$BIN34" "$BIN35" "$BIN36" "$BIN37" "$BIN38" "$BIN39" "$BIN40" "$BIN41" "$BIN42" "$BIN43" "$BIN44" "$BIN45" "$BIN46" "$BIN47" "$BIN48" "$BIN49" "$BIN50" "$BIN51" "$BIN52" "$BIN53" "$BIN54" "$BIN55" "$BIN56" "$BIN57" "$BIN58" "$BIN59" "$BIN60" "$BIN61" "$BIN62" "$BIN63" "$BIN64" "$BIN65" "$BIN66" "$BIN67" "$BIN68" "$BIN69" "$BIN70" "$BIN71" "$BIN72" "$BIN73" "$BIN74" "$BIN75" "$BIN75R"' EXIT
 g++ -std=c++17 -Wall -Wextra -Werror -O2 -I ../../src test_layout.cpp -o "$BIN"
 "$BIN"
 # Migration (EST-340): identity bytes, the 16-byte -> 32-byte channel secret mapping, the
@@ -757,3 +759,18 @@ g++ -std=c++17 -Wall -Wextra -Werror -O2 -I ../../src test_est517_size.cpp \
   ../../src/ui/chat_layout.cpp ../../src/ui/map_chrome.cpp ../../src/ui/message_sheet.cpp \
   ../../src/ui/node_menu.cpp ../../src/ui/rptr_layout.cpp ../../src/ui/text_wrap.cpp -o "$BIN74"
 "$BIN74"
+
+# S541 round B: the message's Path window and its pinned Map route. C++: the hop rows in packet order
+# (name / hex, "no position" / "unknown"), the singular/plural header, the floor row's two forms and
+# the copied bytes; the pinned route with sender/us present or absent, a gap in the middle and at
+# either end, 32 hops plus the two ends and nothing drawable; the fit (all points inside with 16 px
+# of air, clamped to the Map's range); and the X (inside the map area, kTapMin through tapRectAround,
+# clear of every existing chrome rect in both tab-column states, one rect for hit and pressed look).
+g++ -std=c++17 -Wall -Wextra -Werror -O2 -I ../../src test_s541_path.cpp \
+  ../../src/ui/map_chrome.cpp ../../src/ui/path_window.cpp -o "$BIN75"
+"$BIN75"
+# S541 review (Claude): the pinned path's segments are clipped before drawing (32-bit points), and
+# an "Advert now" answer is matched before the Apply branch.
+g++ -std=c++17 -Wall -Wextra -Werror -O2 -I ../../src test_s541_review.cpp \
+  ../../src/ui/path_window.cpp -o "$BIN75R"
+"$BIN75R"

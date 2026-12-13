@@ -159,6 +159,13 @@ struct MapMarker {
   bool fixed = false;
 };
 
+// S541 round B: the pinned path's close key. A 22 px round button on the map area's top-right edge,
+// UNDER the status bar. It sits immediately LEFT of the zN label, so it never touches the
+// hide/show chip, the label, or the tab column in either of its two states (the host test walks every
+// one of those rectangles). The finger target is kTapMin through the one tapRectAround() rule.
+constexpr int16_t kMapPathCloseD = 22;
+constexpr int16_t kMapPathCloseGap = 6;
+
 struct MapChrome {
   Rect status;      // the status bar sits over the map and is never a map tap
   Rect view;        // 0,22,320,218: the full canvas, the tiles' area and the touch area that pans
@@ -166,6 +173,9 @@ struct MapChrome {
   Rect chipTap;     // EST-374: its 30x30 target (above the top tab, never on it)
   Rect chevron;     // EST-374: the chevron's box inside the chip
   Rect zoomLabel;   // EST-372: plain "z13", immediately left of the chip
+  // S541 round B: the pinned path's close key; empty when no path is pinned.
+  Rect pathClose;
+  Rect pathCloseTap;
   Rect zoomIn;      // the tab rectangles THIS state draws: 25 px shown, 6 px (a sliver) hidden
   Rect zoomOut;
   Rect lock;
@@ -195,7 +205,8 @@ struct MapChrome {
 // in, follow, Traces, Names; every tab's right edge IS the screen edge. `tabsHidden` gives each tab
 // its 6 px sliver at that same edge: the tab rectangle and the tap zone move together, never one
 // alone, and the ghost zoom zones keep the shown rectangles.
-MapChrome mapChromeFor(const Layout& L, bool selected, bool tabsHidden = false);
+MapChrome mapChromeFor(const Layout& L, bool selected, bool tabsHidden = false,
+                       bool pathPinned = false);
 
 // EST-370: the map's centre point, derived from the same view rectangle every other piece of chrome
 // uses. For the L2 it is (160, 133): the centre of the full canvas, the same in both states.
@@ -264,6 +275,7 @@ enum class MapHitKind : uint8_t {
   Traces,      // EST-368: the Traces toggle
   Names,       // EST-370: the Names toggle
   TabsToggle,  // EST-373/374: the chip, and a hidden tab's 6 px sliver (brings them back)
+  PathClose,   // S541 round B: the pinned path's X
   Marker,
   Map,
   Callout

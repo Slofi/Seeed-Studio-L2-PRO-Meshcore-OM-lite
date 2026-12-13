@@ -9,6 +9,7 @@
 #include "board.h"
 #include "position_source.h"
 #include "ui/map_layers.h"
+#include "ui/path_window.h"
 #include "ui/press.h"
 #include "ui/screen_map.h"
 
@@ -56,6 +57,14 @@ om::ui::PressTarget pressTarget(int x, int y);
 void clearSelection();
 void setLock(bool on);
 void showPoint(double lat, double lon, const char* name);   // "Show on map"
+
+// S541 round B. buildPathWindow copies the message's path bytes into `out` and resolves every hop
+// against the same contact table the Map's markers and traces use (name, has-position, coordinates).
+// pinPath turns that model into the Map's own pinned-path store (micro-degrees), fits the view and
+// drops the follow lock; the store survives leaving the Map and is replaced by the next pin.
+void buildPathWindow(const char* sender, const uint8_t* path, uint8_t hashSize, uint8_t hops,
+                     ui::PathWindowModel* out);
+void pinPath(const ui::PathWindowModel& w);
 
 // EST-417: the CardKB's plain arrows pan, Fn+Up / Fn+Down zoom. panStep takes the DRAG's path (clear
 // the callout, drop the follow lock, om::mapPan, draw), so markers, the callout and a running trace

@@ -38,8 +38,8 @@ constexpr int kViewTop = ui::kMapCanvasTop;   // 26: the status bar's bottom row
 constexpr size_t kMaxTile = 256 * 1024;
 constexpr uint32_t kRec = 24;
 constexpr int kCache = 8;
-constexpr int kZMin = 9;
-constexpr int kZMax = 18;   // data to z17; 18 == z17 magnified 2x
+constexpr int kZMin = kMapZoomMin;   // S541: the one range in map.h
+constexpr int kZMax = kMapZoomMax;
 // Colours come from ui/theme.h (EST-351): no palette here.
 using ui::kBad;
 using ui::kInk;

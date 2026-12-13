@@ -217,6 +217,11 @@ inline PressTarget pressTargetForMap(const MapChrome& c, const MapMarker* marker
       t.kind = PressKind::Tab;
       t.rect = c.chipTap;    // the finger target the hit test used (the chip itself is smaller)
       break;
+    case MapHitKind::PathClose:
+      // S541 round B: the pressed look covers the same kTapMin target the tap uses.
+      t.kind = PressKind::Button;
+      t.rect = c.pathCloseTap;
+      break;
     case MapHitKind::Callout:
       t.kind = PressKind::Button;
       t.rect = c.callout;

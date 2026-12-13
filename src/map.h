@@ -12,6 +12,11 @@
 
 namespace om {
 
+// S541 round B: the Map's own zoom range, one source. The path fit clamps to these, and map.cpp
+// clamps every mapSetView/mapZoomBy to the same two numbers.
+constexpr int kMapZoomMin = 9;
+constexpr int kMapZoomMax = 18;   // data to z17; 18 == z17 magnified 2x
+
 bool mapBegin();                 // opens the index + pack (card must be mounted)
 bool mapReady();
 uint32_t mapIndexBytes();

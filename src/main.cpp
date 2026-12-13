@@ -236,6 +236,12 @@ static om::ui::EmojiRecent g_emojiRecent;   // last 16 picks, NVS "erec"
 static char g_kbText[om::kMeshTextCap];   // the draft, sized like MeshCore's longest channel text
 static uint32_t g_bubMenuSeq = 0; // the message sheet's target: monotonic message id, 0 = closed
 static uint32_t g_replySeq = 0;   // the message the next send answers (id), 0 = none
+// S541 round B: the Path window's copied model and its hop list's scroll. The model lives here, not in
+// the chat ring, so a ring shift while the window is open cannot change what it shows.
+static om::ui::PathWindowModel g_pathWin;
+static bool g_pathWinOpen = false;
+static int g_pathWinScroll = 0;
+static int g_pathWinScroll0 = 0;
 static char g_replyName[om::kMeshNameCap] = "";   // the sender, copied when REPLY was tapped
 static om::ui::ChatEntry* g_chats = nullptr;   // PSRAM, allocUiBuffers()
 static int g_chatCount = 0;
@@ -1047,6 +1053,10 @@ static void buildChatView(om::ui::ChatView& v) {
     v.menuSenderHasPos = v.menuSenderKnown && contact.has_pos;
     v.menuInDm = m.dm;
   }
+  // S541 round B: the Path window's own state (not the menu's). The model is the shell's copy.
+  v.pathWinOpen = g_pathWinOpen;
+  v.pathWin = g_pathWinOpen ? &g_pathWin : nullptr;
+  v.pathWinScroll = g_pathWinScroll;
   v.tabs = currentTabBar(om::ui::Tab::Chat);
 }
 
@@ -1142,6 +1152,7 @@ static void chatSelectChat(int chat) {
   g_kb.showLetters();   // leaving a page does not follow the next open (which resets anyway)
   g_emojiScroll = 0;
   g_bubMenuSeq = 0;
+  g_pathWinOpen = false;   // S541: a different chat has its own path window (closed)
   g_replySeq = 0;
   g_replyName[0] = 0;
 }
@@ -1400,7 +1411,17 @@ static void handleSheetAction(const om::ui::ChatHitResult& hit) {
       chatOpenDmFor(m.name);
       return;
     }
-    case om::ui::SheetAction::Path:            // informational, shown in the row's value
+    case om::ui::SheetAction::Path: {
+      // S541 round B: the row opens the path window. The bytes are copied into g_pathWin NOW, so the
+      // ring may shift while the window is open; the message sheet closes in the same step.
+      om::map_tab::buildPathWindow(m.name, m.path, m.pathHashSize, m.pathHashCount, &g_pathWin);
+      g_bubMenuSeq = 0;
+      g_pathWinOpen = true;
+      g_pathWinScroll = 0;
+      // The hop count only: never the path's names or a position (rule 9).
+      Serial.printf("[chat] path window: %u hop(s)\n", (unsigned)g_pathWin.hopCount);
+      break;
+    }
     case om::ui::SheetAction::HeardRepeats:    // informational, shown in the row's value
     case om::ui::SheetAction::None:
     default:
@@ -1490,6 +1511,20 @@ static void handleChatTap(int x, int y) {
     case om::ui::ChatHit::SheetClose:
       g_bubMenuSeq = 0;
       break;
+    // S541 round B: the path window. "Show on map" pins the copied route and switches to the Map;
+    // a hop row or the header is inert; a stray release outside it closes it (the press path already
+    // closes and spends the gesture, exactly like the message sheet).
+    case om::ui::ChatHit::PathShowMap: {
+      g_pathWinOpen = false;
+      om::map_tab::pinPath(g_pathWin);
+      showTab(2);
+      return;
+    }
+    case om::ui::ChatHit::PathHop:
+      break;
+    case om::ui::ChatHit::PathClose:
+      g_pathWinOpen = false;
+      break;
     case om::ui::ChatHit::Field:
       g_kb.openSheet();   // always on the letters page, shift off (EST-346)
       break;
@@ -1558,13 +1593,20 @@ static om::ui::ChatOverlayPress chatOverlayPressAt(int x, int y) {
   buildChatView(v);
   const om::ui::ChatLayout g =
       om::ui::chatLayoutFor(om::ui::l2(), v.osk, v.replySeq != 0, v.nums, v.selector);
+  const om::ui::Rect pathPanel =
+      v.pathWin != nullptr ? om::ui::pathWindowLayout(om::ui::l2(), v.pathWin->hopCount).panel
+                           : om::ui::Rect{};
   return om::ui::chatOverlayPress(g, v.menuMsg >= 0, om::ui::chatSheetPanel(v), x, y,
-                                  v.advertMenu, g.advertMenu);
+                                  v.advertMenu, g.advertMenu, v.pathWinOpen, pathPanel);
 }
 
 // Close one overlay because a press landed outside it. Returns true when something was open.
 static bool closeChatOverlay(om::ui::ChatOverlay which) {
   switch (which) {
+    case om::ui::ChatOverlay::PathWindow:
+      if (!g_pathWinOpen) return false;
+      g_pathWinOpen = false;
+      return true;
     case om::ui::ChatOverlay::MessageSheet:
       if (g_bubMenuSeq == 0) return false;
       g_bubMenuSeq = 0;
@@ -1593,6 +1635,7 @@ static const char* chatOverlayName(om::ui::ChatOverlay which) {
     case om::ui::ChatOverlay::Selector: return "the selector";
     case om::ui::ChatOverlay::AdvertMenu: return "the advert menu";
     case om::ui::ChatOverlay::Keyboard: return "the keyboard";
+    case om::ui::ChatOverlay::PathWindow: return "the path window";
     case om::ui::ChatOverlay::None:
     default: return "no overlay";
   }
@@ -3935,6 +3978,7 @@ static void showTab(int tab) {
   g_replyName[0] = 0;
   g_selector = false;   // the dropdown belongs to the chat we are leaving
   g_advertMenu = false; // EST-382: so does the advert dropdown
+  g_pathWinOpen = false;   // S541: the path window is a Chat overlay, never another tab's
   om::map_tab::clearSelection();
   // EST-371: decide the Map's open mode before the screen change composes. A canvas from an earlier
   // visit is shown at once; a view that changed since then refreshes after the frame is visible.
@@ -4249,7 +4293,7 @@ static bool popupOpen() {
   // The own-position picker and the RPTR map picker are full frames, but the user is in the middle of
   // choosing a point, so they are sheets here too, exactly as they are for the timer.
   return g_ask.open || g_setSelOpen || g_posChoice || g_ownPick || g_selector || g_advertMenu ||
-         g_bubMenuSeq != 0 || om::nodes_tab::modalOpen() ||
+         g_bubMenuSeq != 0 || g_pathWinOpen || om::nodes_tab::modalOpen() ||
          om::rptr_tab::modalOpen() || om::rptr_tab::mapPickerOpen();
 }
 
@@ -5188,7 +5232,7 @@ void loop() {
         // next older page. The clamp below then runs against the taller content; the scroll is
         // measured from the bottom, so the page's newest messages appear where the finger already is
         // (no jump).
-        if (g_tab == 1 && !g_settings && !g_kb.open && !g_selector &&
+        if (g_tab == 1 && !g_settings && !g_kb.open && !g_selector && !g_pathWinOpen &&
             g_chatScroll > g_chatMaxScroll) {
           loadOlderChatPage();
           drawChat();
@@ -5206,7 +5250,18 @@ void loop() {
               redraw = true;
             }
           } else if (!g_kb.open) {
-            if (g_selector) {
+            if (g_pathWinOpen) {
+              // S541 round B: snap the path window's hop list back with the same one rule.
+              g_listGive = false;
+              const om::ui::PathWindowLayout pw =
+                  om::ui::pathWindowLayout(om::ui::l2(), g_pathWin.hopCount);
+              const int max = om::ui::pathWindowMaxScroll(pw, g_pathWin.hopCount);
+              const int clamped = om::ui::listSnapScroll(g_pathWinScroll, max);
+              if (clamped != g_pathWinScroll) {
+                g_pathWinScroll = clamped;
+                redraw = true;
+              }
+            } else if (g_selector) {
               // EST-414: the one snap rule (ui/layout.h listSnapScroll) for the channel list.
               g_listGive = false;
               const int clamped = om::ui::listSnapScroll(g_selScroll, g_selMaxScroll);
@@ -5268,6 +5323,7 @@ void loop() {
     g_chatScroll0 = g_chatScroll;
     g_selScroll0 = g_selScroll;
     g_emojiScroll0 = g_emojiScroll;
+    g_pathWinScroll0 = g_pathWinScroll;   // S541: the path window's hop list drag base
     g_setScroll0 = g_setScroll;
     g_setSelScroll0 = g_setSelScroll;
     om::nodes_tab::beginDrag();   // EST-411: the Nodes list/Info drag bases
@@ -5478,6 +5534,18 @@ void loop() {
             g_lastRender = millis();
             drawSettings();
           }
+        }
+      } else if (g_tab == 1 && g_pathWinOpen) {
+        // S541 round B: the path window's hop list follows the fingertip with the SAME give/snap rule
+        // as the other lists (ui/layout.h listGiveScroll); the message band underneath is not touched.
+        g_listGive = true;
+        const om::ui::PathWindowLayout pw =
+            om::ui::pathWindowLayout(om::ui::l2(), g_pathWin.hopCount);
+        const int max = om::ui::pathWindowMaxScroll(pw, g_pathWin.hopCount);
+        const int next = om::ui::listGiveScroll(g_pathWinScroll0, dy, max);
+        if (next != g_pathWinScroll) {
+          g_pathWinScroll = next;
+          if (millis() - g_lastRender > 60) { g_lastRender = millis(); drawChat(); }
         }
       } else if (g_tab == 1 && g_kb.open && g_kb.emoji()) {
         // The emoji grid follows the fingertip, with the same sign and give as the selector list.

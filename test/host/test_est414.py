@@ -94,16 +94,21 @@ def main(argv):
                    if "kScrollThumb" in p.read_text(encoding="utf-8")]
     if sorted(thumb_users) != ["src/ui/scroll_indicator.cpp", "src/ui/theme.h"]:
         fail(f"the thumb colour is used outside the one helper: {thumb_users}")
-    for name, text in (("nodes list", screen_nodes), ("message view", screen_chat),
-                       ("channel list", chat_selector)):
-        if count(text, "drawScrollIndicator(d, ") != 1:
-            fail(f"{name}: exactly one indicator call expected")
+    # S541 round B: screen_chat.cpp now owns TWO scrolling lists legitimately — the message band and
+    # the path window's hop list, which uses the same give/snap rule and the same indicator. Each must
+    # still call the one helper exactly once (no screen draws a track of its own).
+    for name, text, want in (("nodes list", screen_nodes, 1), ("message view", screen_chat, 2),
+                             ("channel list", chat_selector, 1)):
+        if count(text, "drawScrollIndicator(d, ") != want:
+            fail(f"{name}: exactly {want} indicator call(s) expected")
 
     # The three lists of the ticket, each passing its own layout rectangle.
     need(screen_nodes, "drawScrollIndicator(d, scrollIndicatorFor(body", "nodes list: indicator call")
     need(screen_nodes, "const Rect body = L.listBody();", "nodes list: geometry from the layout")
     need(screen_chat, "drawScrollIndicator(d, scrollIndicatorFor(g.msgs",
          "message view: indicator call")
+    need(screen_chat, "drawScrollIndicator(d, scrollIndicatorFor(g.list",
+         "path window: its own list rectangle")
     need(chat_selector, "drawScrollIndicator(d, scrollIndicatorFor(list",
          "channel list: indicator call")
 
@@ -192,10 +197,11 @@ def main(argv):
         forbid(draw_chat, "if (g_chatScroll > g_chatMaxScroll) g_chatScroll = g_chatMaxScroll;",
                "drawChat: the old hard clamp")
     need(main_cpp, "static bool g_listGive = false;", "the one drag-give flag")
-    if count(main_cpp, "g_listGive = true;") != 2:
-        fail("g_listGive must be set by exactly the two chat drag branches")
-    if count(main_cpp, "g_listGive = false;") < 3:
-        fail("g_listGive must be cleared on the press and on both release clamps")
+    # S541 round B: three lists now use the one rule (selector, message band, path window).
+    if count(main_cpp, "g_listGive = true;") != 3:
+        fail("g_listGive must be set by exactly the three chat drag branches")
+    if count(main_cpp, "g_listGive = false;") < 4:
+        fail("g_listGive must be cleared on the press and on every release clamp")
     # The old inline copy in the chat drag is gone.
     forbid(main_cpp, "constexpr int kGive = 10;", "message view: the local kGive copy")
 

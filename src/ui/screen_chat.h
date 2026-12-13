@@ -16,6 +16,7 @@
 #include "ui/chat_model.h"
 #include "ui/chat_view.h"   // EST-367: kChatViewMsgs, the size of one chat's own view
 #include "ui/message_sheet.h"
+#include "ui/path_window.h"   // S541 round B: the Path row's window
 #include "ui/press.h"
 #include "ui/widgets.h"
 
@@ -76,6 +77,12 @@ struct ChatView {
   bool menuSenderHasPos = false;
   bool menuSenderHasKey = false;   // the sender's public key is known: a DM can be encrypted to
   bool menuInDm = false;           // the sheet is already open inside that sender's DM thread
+  // S541 round B: the Path row's window. `pathWin` points at the shell's copied model (path bytes,
+  // sender and us included), so the chat ring may shift underneath it; `pathWinScroll` is the hop
+  // list's top-down scroll, dragged with the same give/snap rule as every other list.
+  bool pathWinOpen = false;
+  const PathWindowModel* pathWin = nullptr;
+  int pathWinScroll = 0;
   // EST-365: the tab bar's badge (and the gold new-node dot), built by the shell once per view.
   TabBarModel tabs;
 };
@@ -95,6 +102,9 @@ enum class ChatHit : uint8_t {
   // EST-382: the ADVERT key and its two options. AdvertClose is a point in the menu that is not an
   // option (or a stray tap while it is open): it only closes the menu, never acts behind it.
   Advert, AdvertFlood, AdvertLocal, AdvertClose,
+  // S541 round B: the path window. PathShowMap is its pinned command; PathHop is a row or the
+  // header (consumed, no action); PathClose is a release that reached a point outside it.
+  PathShowMap, PathHop, PathClose,
 };
 
 struct ChatHitResult {

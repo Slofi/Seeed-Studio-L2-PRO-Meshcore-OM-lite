@@ -21,7 +21,7 @@ constexpr int kTailFadeMs = 3;          // final ramp to exactly zero (no click 
 constexpr float kLowpassHz = 6500.0f;   // gentle: the top partials are still there, the edge is gone
 constexpr float kAliasMaxHz = 7200.0f;  // skip a partial above this (Nyquist is 8 kHz)
 constexpr int kMaxNotes = 8;            // the longest phrase is six notes (low battery)
-constexpr float kMelodyTempo = 1.7f;    // S541: Duo/Trio/Multi play 1.7x slower (Filip's pick)
+constexpr float kMelodyTempo = 1.4f;    // S541: Duo/Trio/Multi play 1.4x slower (Filip: 1.7 first, then 1.4)
 constexpr int kLeadInMs = 60;           // S541: silence before every sound (Filip: "they start too early")
 
 enum class Voice : uint8_t { Bell = 0, Marimba, Pluck, Chime, Soft, Beep, Organ, Kalimba, Count };
@@ -394,7 +394,7 @@ int rescaleTo(int16_t* out, int n, int peak, int target) {
 }
 
 // S541 (Filip, 2026-12-13): the melodies sounded "squished"; he listened to 1.0 / 1.4 / 1.7 on
-// TestBox and picked 1.7 "for now". Only the melodies (Duo, Trio, Multi) are slowed: every note's
+// TestBox and picked 1.7 "for now", then 1.4 after hearing it on the L2. Only the melodies (Duo, Trio, Multi) are slowed: every note's
 // start and length and the phrase length, so the notes keep their shape and only the pace changes.
 // The single beeps and the battery alert keep their timing.
 // And "they start too early, like there would need to be a short silence before the sound starts":

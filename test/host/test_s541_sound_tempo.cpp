@@ -2,7 +2,7 @@
 // 1.7 "for now", and "they start too early, like there would need to be a short silence before the
 // sound starts". Every sound is rendered here exactly as the player renders it:
 //  - the first leadInMs() are exact silence (sample value 0), then the sound starts;
-//  - Duo/Trio/Multi last round(design * 1.7) + lead-in, notes spread by the same factor;
+//  - Duo/Trio/Multi last round(design * melodyTempo()) + lead-in (1.4 since Filip's second pick), notes spread by the same factor;
 //  - Solo and the battery Alert keep their design timing, only the lead-in is added;
 //  - EVERY played sound fits the player's buffer (kMaxMs): renderPlayed() returns 0 for a longer
 //    phrase, i.e. silence, which would hit the battery warning first (1350 ms designed).
@@ -29,7 +29,8 @@ static int samples(int ms) { return (int)(((uint64_t)kRate * (uint64_t)ms) / 100
 
 int main() {
   CHECK(leadInMs() > 0 && leadInMs() <= 120);
-  CHECK(std::fabs(melodyTempo() - 1.7f) < 1e-6f);
+  CHECK(std::fabs(melodyTempo() - 1.4f) < 1e-6f);   // Filip: 1.7 on the L2, then 1.4
+  const double tempo = melodyTempo();
   std::vector<int16_t> buf((size_t)kMaxSamples);
   int checked = 0;
   for (int i = 0; i < soundCount(); ++i) {
@@ -40,7 +41,7 @@ int main() {
     const bool melody = shape == Shape::Duo || shape == Shape::Trio || shape == Shape::Multi;
     const int design = soundMs(id);
     const int played = playedMs(id);
-    const int want = (melody ? (int)std::lround(design * 1.7) : design) + leadInMs();
+    const int want = (melody ? (int)std::lround(design * tempo) : design) + leadInMs();
     if (played != want) std::printf("  sound %d (%s): played %d ms, want %d\n", i, soundName(id), played, want);
     CHECK(played == want);
     CHECK(played <= kMaxMs);
@@ -49,7 +50,7 @@ int main() {
       NoteInfo note{};
       CHECK(soundNote(id, n, &note));
       const int start = playedNoteStartMs(id, n);
-      CHECK(start == (melody ? (int)std::lround(note.atMs * 1.7) : (int)note.atMs) + leadInMs());
+      CHECK(start == (melody ? (int)std::lround(note.atMs * tempo) : (int)note.atMs) + leadInMs());
     }
     CHECK(playedNoteStartMs(id, soundNoteCount(id)) == -1);
     // The render: full length, silent lead-in, sound after it.

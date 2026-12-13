@@ -35,6 +35,21 @@ void appendPoint(TraceRoute* out, int32_t lat, int32_t lon) {
 
 }  // namespace
 
+int traceHopTableForPath(const uint8_t* path, uint8_t hashSize, uint8_t hopCount,
+                         TraceHopLookup lookup, void* ctx, TracePathHop* table, int cap) {
+  if (path == nullptr || lookup == nullptr || table == nullptr || cap <= 0) return 0;
+  const uint8_t size = (hashSize < 1) ? 1 : (hashSize > 3 ? 3 : hashSize);
+  const int hops = hopCount > kTraceMaxHops ? kTraceMaxHops : (int)hopCount;
+  int k = 0;
+  for (int i = 0; i < hops && k < cap; ++i) {
+    const uint8_t* hash = path + (size_t)i * size;
+    if (traceMatchHop(hash, size, table, k) >= 0) continue;   // a repeated hash: one row
+    TracePathHop h{};
+    if (lookup(ctx, hash, size, &h)) table[k++] = h;
+  }
+  return k;
+}
+
 void traceBuildRoute(const uint8_t* path, uint8_t hashSize, uint8_t hopCount,
                      const TracePathHop* table, int tableCount,
                      bool hasSender, int32_t senderLatE6, int32_t senderLonE6,

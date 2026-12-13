@@ -24,7 +24,8 @@ namespace {
 Host s_host;
 bool s_lock = false;              // follow our own position
 char s_selName[32] = "";          // the marker whose callout is open ("" = none)
-// EST-409: ONE copy of the contact table, shared by build()'s markers and traceHopTable()'s path-hash
+// EST-409: ONE copy of the contact table for build()'s markers (S541: the trace hop lookup no longer
+// reads it, see traceHopLookup); the old comment went on: shared with the trace's path-hash
 // lookup, and rebuilt only when om::meshContactSignature() moves. Before this, meshContactList()
 // copied and insertion-sorted up to 32 records on every animation frame and twice per tap.
 ui::SignatureCache<MeshContact, 32> s_contacts;
@@ -115,34 +116,35 @@ void contactsEnsure() {
   }
 }
 
-// The repeaters we know with a public key, in the same 32-row view the map's markers use. A hop hash
-// is the first 1..3 bytes of the key, so the table carries three and the model compares only the
-// packet's own hash size.
-int traceHopTable(ui::TracePathHop* table, int cap) {
-  contactsEnsure();
-  const MeshContact* list = s_contacts.rows();
-  const int n = s_contacts.count();
-  int k = 0;
-  for (int i = 0; i < n && k < cap; ++i) {
-    if (list[i].type != 2 || !list[i].has_key) continue;
-    ui::TracePathHop& h = table[k++];
-    h.key[0] = list[i].pub_key[0];
-    h.key[1] = list[i].pub_key[1];
-    h.key[2] = list[i].pub_key[2];
-    h.keyLen = 3;
-    h.hasPos = list[i].has_pos;
-    h.latE6 = list[i].lat_e6;
-    h.lonE6 = list[i].lon_e6;
-  }
-  return k;
+// S541: a trace hop is looked up in ALL known repeaters (the facade's meshRepeaterByHash, the same
+// lookup the pinned path uses), not in the Map's 32-row marker snapshot (s_contacts): on a busy mesh
+// every repeater past row 32 was "unknown" and the trace broke there. The record carries three key
+// bytes, so the model's own comparison of the packet's hash size still decides the match.
+bool traceHopLookup(void*, const uint8_t* hash, uint8_t len, ui::TracePathHop* out) {
+  if (hash == nullptr || out == nullptr || len < 1 || len > 3) return false;
+#if defined(OM_ENABLE_MESH)
+  MeshContact c{};
+  if (!om::meshRepeaterByHash(hash, len, &c) || !c.has_key) return false;
+  out->key[0] = c.pub_key[0];
+  out->key[1] = c.pub_key[1];
+  out->key[2] = c.pub_key[2];
+  out->keyLen = 3;
+  out->hasPos = c.has_pos;
+  out->latE6 = c.lat_e6;
+  out->lonE6 = c.lon_e6;
+  return true;
+#else
+  return false;
+#endif
 }
 
 // Build one message's route and hand it to the replay queue. The endpoints: the sender when its
 // contact has a position, us at the end (the GPS fix, else the last position we knew).
 bool traceEnqueue(const char* sender, const uint8_t* path, uint8_t hashSize, uint8_t hops,
                   uint32_t key) {
-  ui::TracePathHop table[32];
-  const int tn = traceHopTable(table, 32);
+  ui::TracePathHop table[ui::kTraceMaxHops];
+  const int tn = ui::traceHopTableForPath(path, hashSize, hops, traceHopLookup, nullptr, table,
+                                          ui::kTraceMaxHops);
   MeshContact sc{};
   const bool senderKnown = (sender != nullptr && sender[0] != 0) &&
                            om::meshContactByName(sender, &sc) && sc.has_pos;

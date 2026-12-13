@@ -53,6 +53,14 @@ struct TracePathHop {
 // packet used (1, 2 or 3 bytes); a contact matches when the first `len` bytes are equal.
 int traceMatchHop(const uint8_t* hash, uint8_t len, const TracePathHop* table, int count);
 
+// S541: the hop table for ONE packet, built from that packet's own hops (at most kTraceMaxHops),
+// each looked up by the caller in ALL known repeaters. It replaced a table copied from the Map's
+// 32-row marker snapshot, which left every repeater past row 32 "unknown" on a busy mesh. A hash
+// that already has a row is not looked up again. Returns the rows written (<= cap).
+using TraceHopLookup = bool (*)(void* ctx, const uint8_t* hash, uint8_t len, TracePathHop* out);
+int traceHopTableForPath(const uint8_t* path, uint8_t hashSize, uint8_t hopCount,
+                         TraceHopLookup lookup, void* ctx, TracePathHop* table, int cap);
+
 // One route in micro-degrees, oldest hop first. `hops` is the path hop count the packet carried
 // (0 = direct); `count` is the number of KNOWN points actually drawn.
 struct TraceRoute {

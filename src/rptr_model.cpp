@@ -1518,6 +1518,11 @@ bool answerOk(const char* text) {
   const char* p = text;
   while (*p == ' ' || *p == '\t') ++p;
   if (strncmp(p, "OK", 2) == 0) return true;
+  // S541: `gps advert prefs|none|share` and `gps setloc` answer a LOWER-CASE "ok" (stock 1.18 and
+  // the RC fork, CommonCLI.cpp:516-524). The Position apply's first line is `gps advert prefs`, so
+  // an upper-case-only match painted a successful write as "Refused: ok": Filip saw it on Argus,
+  // and the repeater's own store proved the position had been written and survived a reboot.
+  if (strncmp(p, "ok", 2) == 0) return true;
   // region home / region default answer " home is now ..." / " default scope is now ...".
   if (strstr(p, " is now ") != nullptr) return true;
   return false;

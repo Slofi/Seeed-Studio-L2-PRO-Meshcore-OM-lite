@@ -435,10 +435,16 @@ static void testReadBacks() {
   CHECK(answerOk(" home is now si"));
   CHECK(answerOk(" default scope is now lj"));
   CHECK(answerOk("OK - (flood allowed)"));
+  // S541: the Position apply's first line is `gps advert prefs`, which answers lower-case "ok".
+  // Upper-case-only matching showed a successful write as "Refused: ok" on Argus (proven there:
+  // the repeater stored the point and kept it across a reboot).
+  CHECK(answerOk("ok"));
   CHECK(!answerOk("Err - unknown region"));
   CHECK(!answerOk("Error, invalid radio params"));
   char plain[64];
   answerPlainText("OK", plain, sizeof(plain));
+  CHECK_TEXT(plain, "Applied");
+  answerPlainText("ok", plain, sizeof(plain));
   CHECK_TEXT(plain, "Applied");
   answerPlainText("Err - unknown region", plain, sizeof(plain));
   CHECK_TEXT(plain, "The repeater does not know that region.");

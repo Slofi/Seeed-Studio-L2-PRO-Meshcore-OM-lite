@@ -118,6 +118,18 @@ constexpr uint16_t kDangerBg  = rgb565(0x3a1418);
 constexpr uint16_t kDangerLine= rgb565(0x7a2630);
 constexpr uint16_t kDangerInk = rgb565(0xffd7da);
 
+// S541 round T (Filip: "not sold on the background animation.. change it, and change the purple",
+// then "your idea time"): the boot splash's deep-space palette. One home for every colour, so the
+// splash files hold no literals and none of the map's trace colours can leak into the sky.
+// The sky is a deep night blue, not black (#0a1020); the plate is one step darker navy and is
+// drawn with the stars behind it dimmed to ~35 % (no real alpha on this panel).
+constexpr uint16_t kSplashSky   = rgb565(0x0a1020);  // the night sky
+constexpr uint16_t kSplashPlate = rgb565(0x070c18);  // text plate, darker navy
+constexpr uint16_t kSplashStar  = rgb565(0xffffff);  // star white, dimmed per twinkle
+constexpr uint16_t kSplashTrail = rgb565(0x22d3ee);  // shooting-star head/trail cyan
+constexpr uint16_t kSplashRing  = rgb565(0xf59e0b);  // arrival ring, warm amber
+constexpr uint16_t kSplashMint  = rgb565(0x6ee7b7);  // "DON'T PANIC", Guide mint green
+
 // --------------------------------------------------------------------------------------------- sizes
 // The L2 Pro is 320x240, touch. The mock is the spec; the ticket fixed the two bars at 26 and 25.
 // (The mock's L2 CSS still says 18 px for .status; the ticket and the brief said 26.)

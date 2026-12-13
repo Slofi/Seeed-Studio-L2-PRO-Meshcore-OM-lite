@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// S541 round R: the animated boot splash's drawing half.
+// S541 round T: the animated boot splash's drawing half (deep space mesh).
 //
 // The first frame is drawn as soon as the panel is up (right after boardBegin()), before the host
 // serial wait and before the app's first screen, so the old blank second is gone. setup() calls

@@ -1,17 +1,22 @@
 // SPDX-License-Identifier: MIT
-// S541 round R: the boot splash's pure half.
+// S541 round T: the boot splash's pure half. The picture is DEEP SPACE MESH.
 //
-// The picture is a small, hand-placed mesh of repeaters: a fixed node layout (the same every boot,
-// so it reads as a map and not as noise), thin links between neighbours, and 2-4 traces travelling
-// along a chain of 2-4 links. A trace is a bright dot with a short fading tail; the node it reaches
-// flashes for a moment and the trace continues, and a new trace starts when one arrives.
+// A fixed night sky (#0a1020) with 50 stars: 40 one-pixel stars and 10 brighter 2x2 stars, nine of
+// which are "nodes". Every star twinkles on its own slow sine (period 1.5-4 s, brightness 25-100 %).
+// A shooting star crosses from one node to ANOTHER: a bright white-cyan head with an ~80 px tail,
+// ~120 px/s, at most two in the air. When it lands, that node gives a warm-amber ring pulse
+// (radius 3 -> 16 px, fading over 600 ms). The arrival also feeds the old end rule.
 //
 // Everything a host test can prove lives here, without Arduino or LovyanGFX:
-//   * the node/link table and the chain builder (every hop is a real link),
-//   * the deterministic scheduler (same seed -> same animation; 2-4 always in flight),
+//   * the node table (9 nodes, none under the text plate) and the starfield builder (same seed ->
+//     same sky; the layout seed is fixed at boot, so every boot has the same stars),
+//   * twinkle brightness (a sine, always inside [25 %, 100 %]),
+//   * the deterministic shooting-star scheduler (max 2 in the air, one node to another, a new one
+//     250-600 ms after a landing), its speed and its 8-step fading trail,
+//   * the arrival ring (radius/opacity monotonic, 600 ms),
 //   * the 33 ms frame limiter,
-//   * the hold end rule (>= 1500 ms of HOLD AND a trace arrived after that, <= 2500 ms, a tap ends
-//     it at once) and the release wait that keeps the ending finger off the first screen,
+//   * the HOLD end rule (>= 1500 ms of HOLD AND an arrival after that, <= 2500 ms, a tap ends it at
+//     once) and the release wait that keeps the ending finger off the first screen,
 //   * the text layout and its conservative width table (both strings fit 320 px with a margin).
 //
 // The drawing half is ui/boot_splash.cpp.
@@ -24,252 +29,15 @@ namespace om {
 namespace ui {
 namespace splash {
 
-// --------------------------------------------------------------------------------------------- mesh
-struct Node {
-  int16_t x;
-  int16_t y;
-};
-
-// 13 nodes, spread over the 320x240 panel. Hand-placed: the eye should read "repeaters on a map",
-// not a random scatter, and the same layout must come back on every boot.
-inline constexpr Node kNodes[] = {
-    {28, 40},   {82, 28},   {146, 46},  {214, 30},  {284, 56},
-    {44, 98},   {110, 84},  {178, 104}, {246, 86},  {300, 122},
-    {70, 158},  {150, 174}, {236, 164},
-};
-inline constexpr int kNodeCount = (int)(sizeof(kNodes) / sizeof(kNodes[0]));
-
-struct Link {
-  uint8_t a;
-  uint8_t b;
-};
-
-// 22 links. Each node has at least two neighbours, so a chain never dead-ends on its first hop.
-inline constexpr Link kLinks[] = {
-    {0, 1},   {0, 5},   {1, 2},   {1, 6},   {2, 3},   {2, 6},   {2, 7},
-    {3, 4},   {3, 8},   {4, 8},   {4, 9},   {5, 6},   {5, 10},  {6, 7},
-    {6, 10},  {7, 8},   {7, 11},  {8, 9},   {8, 12},  {9, 12},  {10, 11},
-    {11, 12},
-};
-inline constexpr int kLinkCount = (int)(sizeof(kLinks) / sizeof(kLinks[0]));
-
-// True when the two node indices are joined by one of the links. This is the ONE validity rule the
-// scheduler and the host test share.
-inline bool linked(int a, int b) {
-  for (int i = 0; i < kLinkCount; ++i) {
-    if ((kLinks[i].a == a && kLinks[i].b == b) || (kLinks[i].a == b && kLinks[i].b == a)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-// The chain a trace follows: `links` hops, `links + 1` nodes, every consecutive pair linked.
-inline bool chainValid(const uint8_t* path, int links) {
-  if (path == nullptr || links < 1) return false;
-  for (int i = 0; i < links; ++i) {
-    if (path[i] >= kNodeCount || path[i + 1] >= kNodeCount) return false;
-    if (!linked(path[i], path[i + 1])) return false;
-  }
-  return true;
-}
-
 // --------------------------------------------------------------------------------------------- timing
 constexpr uint32_t kFrameMs = 33;           // one splash frame at ~30 fps
 // S541 round S: the hold after setup() owns its own clock. setup() can take seconds, so the old
 // "shown since the first frame" rule could be over before the hold began and the picture ended at
 // once. The hold now guarantees kMinAnimMs of animation counted from the moment the hold starts,
-// ends at the first trace arrival after that mark, and never runs past kMaxHoldMs.
+// ends at the first arrival after that mark, and never runs past kMaxHoldMs.
 constexpr uint32_t kMinAnimMs = 1500;       // the shortest the hold animates
 constexpr uint32_t kMaxHoldMs = 2500;       // the hold's hard end
 constexpr uint32_t kReleaseWaitMs = 1000;   // a touch that ends the splash waits for its release
-constexpr uint32_t kSegMs = 420;            // one link's travel time
-constexpr uint32_t kFlashMs = 170;          // how long a reached node stays lit
-constexpr int kMinInFlight = 2;             // the ticket's 2-4
-constexpr int kMaxInFlight = 4;
-constexpr int kMaxLinks = 4;                // a chain is 2-4 links
-constexpr int kMinLinks = 2;
-constexpr int kMaxPathNodes = kMaxLinks + 1;
-
-// The one frame-rate limiter. `last` is updated only when a frame is due. A first call with
-// last = 0 at now = 0 is due (nothing has been drawn yet).
-inline bool frameDue(uint32_t now, uint32_t& last) {
-  if (last == 0 && now == 0) {
-    last = now;
-    return true;
-  }
-  if ((uint32_t)(now - last) < kFrameMs) return false;
-  last = now;
-  return true;
-}
-
-// Uptime wraps at 49.7 days; every comparison here is subtraction, so a wrap is harmless.
-
-// --------------------------------------------------------------------------------------------- traces
-struct Trace {
-  bool active = false;
-  uint8_t path[kMaxPathNodes] = {};   // node indices, oldest first
-  uint8_t links = 0;                  // 2..4
-  uint8_t seg = 0;                    // the link being travelled
-  uint32_t segStart = 0;              // millis() when this link's travel began
-};
-
-struct State {
-  uint32_t rng = 0;
-  uint32_t startMs = 0;               // when the first frame was drawn
-  uint32_t lastArrivalMs = 0;
-  uint32_t arrivals = 0;
-  uint32_t frames = 0;
-  uint8_t inFlight = 0;
-  Trace traces[kMaxInFlight];
-  uint32_t flashUntil[kNodeCount] = {};
-};
-
-inline uint32_t nextRand(uint32_t& s) {
-  // xorshift32: cheap, deterministic, and never zero for a non-zero seed.
-  s ^= s << 13;
-  s ^= s >> 17;
-  s ^= s << 5;
-  return s;
-}
-
-// Build one valid chain of `links` (2..4) hops, starting anywhere. No immediate backtrack, which
-// keeps the dot moving instead of bouncing between two nodes. Returns false only if the table is
-// broken (each node has >= 2 neighbours, so the real table always succeeds).
-inline bool buildChain(uint32_t& rng, uint8_t* path, uint8_t& links) {
-  const int want = kMinLinks + (int)(nextRand(rng) % (uint32_t)(kMaxLinks - kMinLinks + 1));
-  for (int attempt = 0; attempt < 8; ++attempt) {
-    path[0] = (uint8_t)(nextRand(rng) % (uint32_t)kNodeCount);
-    bool ok = true;
-    for (int hop = 1; hop <= want; ++hop) {
-      uint8_t candidates[kNodeCount];
-      int count = 0;
-      for (int i = 0; i < kLinkCount; ++i) {
-        const int other = kLinks[i].a == path[hop - 1] ? kLinks[i].b
-                         : kLinks[i].b == path[hop - 1] ? kLinks[i].a : -1;
-        if (other < 0) continue;
-        if (hop > 1 && other == path[hop - 2]) continue;   // no immediate backtrack
-        if (other < 0 || other >= kNodeCount) continue;
-        bool seen = false;
-        for (int j = 0; j < count; ++j) {
-          if (candidates[j] == (uint8_t)other) seen = true;
-        }
-        if (!seen) candidates[count++] = (uint8_t)other;
-      }
-      if (count == 0) {
-        ok = false;
-        break;
-      }
-      path[hop] = candidates[nextRand(rng) % (uint32_t)count];
-    }
-    if (ok) {
-      links = (uint8_t)want;
-      return true;
-    }
-  }
-  return false;
-}
-
-inline void spawnTrace(State& s, uint32_t now, int slot) {
-  Trace& t = s.traces[slot];
-  t = Trace{};
-  if (!buildChain(s.rng, t.path, t.links)) return;
-  t.active = true;
-  t.seg = 0;
-  // Stagger the first three traces so they do not travel in lockstep and their arrivals are spread.
-  // The offset is still deterministic from the seed.
-  t.segStart = now - (nextRand(s.rng) % kSegMs);
-  ++s.inFlight;
-}
-
-inline void reset(State& s, uint32_t seed, uint32_t now) {
-  s = State{};
-  s.rng = seed == 0 ? 0x9E3779B9u : seed;
-  s.startMs = now;
-  s.lastArrivalMs = 0;
-  for (int i = 0; i < kMaxInFlight; ++i) s.traces[i].active = false;
-  for (int i = 0; i < 3; ++i) spawnTrace(s, now, i);   // always inside 2..4
-}
-
-// Advance one scheduler step at `now`. Pure: no drawing, no millis(). The caller ticks this before
-// drawing a frame (or on every pass; it is cheap and idempotent between segment boundaries).
-inline void advance(State& s, uint32_t now) {
-  // Arrivals first: a trace that crossed a segment boundary flashes the node it reached and, on its
-  // last hop, ends. A long pass can cross more than one boundary, so this is a loop.
-  for (int i = 0; i < kMaxInFlight; ++i) {
-    Trace& t = s.traces[i];
-    if (!t.active) continue;
-    while (t.active && (uint32_t)(now - t.segStart) >= kSegMs) {
-      t.segStart += kSegMs;
-      const uint8_t reached = t.path[t.seg + 1];
-      if (reached < kNodeCount) s.flashUntil[reached] = now + kFlashMs;
-      s.lastArrivalMs = now;
-      ++s.arrivals;
-      ++t.seg;
-      if (t.seg >= t.links) {
-        t.active = false;
-        if (s.inFlight > 0) --s.inFlight;
-      }
-    }
-  }
-
-  // Keep 2-4 in flight. The slots are filled oldest-gap-first (any free slot is fine; the order is
-  // deterministic because the loop is).
-  for (int i = 0; i < kMaxInFlight && s.inFlight < kMinInFlight; ++i) {
-    if (s.traces[i].active) continue;
-    spawnTrace(s, now, i);
-  }
-  // The table can never produce more than kMaxInFlight; the guard is for a future caller that
-  // seeds a state by hand.
-  while (s.inFlight > kMaxInFlight) {
-    for (int i = 0; i < kMaxInFlight; ++i) {
-      if (s.traces[i].active) {
-        s.traces[i].active = false;
-        --s.inFlight;
-        break;
-      }
-    }
-  }
-}
-
-// The trace's dot at `atMs`. Before the chain starts it sits on the first node; at the end it sits
-// on the last one, so a tail sample can never fall outside the chain.
-inline Node tracePoint(const Trace& t, uint32_t atMs) {
-  if (t.links == 0) return kNodes[0];
-  uint32_t base = t.segStart - (uint32_t)t.seg * kSegMs;
-  if ((int32_t)(atMs - base) < 0) return kNodes[t.path[0]];   // a tail sample before the start
-  uint32_t elapsed = (uint32_t)(atMs - base);
-  uint32_t seg = elapsed / kSegMs;
-  if (seg >= t.links) seg = (uint32_t)t.links - 1;
-  uint32_t within = elapsed - seg * kSegMs;
-  if (within > kSegMs) within = kSegMs;
-  const Node& a = kNodes[t.path[seg]];
-  const Node& b = kNodes[t.path[seg + 1]];
-  Node p;
-  p.x = (int16_t)((int32_t)a.x + ((int32_t)b.x - a.x) * (int32_t)within / (int32_t)kSegMs);
-  p.y = (int16_t)((int32_t)a.y + ((int32_t)b.y - a.y) * (int32_t)within / (int32_t)kSegMs);
-  return p;
-}
-
-// --------------------------------------------------------------------------------------------- end
-// The splash may end when a tap/key arrived, or when the HOLD has run >= kMinAnimMs AND a trace
-// arrived after that mark, or at kMaxHoldMs whatever the animation is doing. `holdStartMs` is the
-// moment the shell entered its post-setup hold, never the first frame: setup() can take seconds.
-inline bool mayEnd(const State& s, uint32_t now, uint32_t holdStartMs, bool tapped) {
-  if (tapped) return true;
-  const uint32_t held = (uint32_t)(now - holdStartMs);
-  if (held >= kMaxHoldMs) return true;
-  if (held < kMinAnimMs) return false;
-  return (int32_t)(s.lastArrivalMs - (uint32_t)(holdStartMs + kMinAnimMs)) >= 0;
-}
-
-// S4: a touch that ended the splash may still be on the glass (or its DOWN may still be queued for
-// the first screen). The shell holds the hand-over until the release, or kReleaseWaitMs if the
-// panel never reports one. Pure so the host test can prove both halves.
-inline bool releaseWaitDone(uint32_t now, uint32_t waitStartMs, bool stillDown) {
-  if (!stillDown) return true;
-  return (uint32_t)(now - waitStartMs) >= kReleaseWaitMs;
-}
 
 // --------------------------------------------------------------------------------------------- text
 // The two strings and the conservative advances. The measured DejaVu Sans advances are title
@@ -326,8 +94,428 @@ inline TextLayout textLayout(int16_t titleW, int16_t titleH, int16_t subW, int16
   return out;
 }
 
-// A cheap blend used for the faint links, the tail and the dim node dots. Plain integer math, no
-// floating point: `a` is the coverage of `fg` over `bg`, 0..255.
+// --------------------------------------------------------------------------------------------- geometry
+struct Node {
+  int16_t x;
+  int16_t y;
+};
+
+struct Rect {
+  int16_t x;
+  int16_t y;
+  int16_t w;
+  int16_t h;
+};
+
+inline bool pointInRect(int16_t x, int16_t y, const Rect& r) {
+  return x >= r.x && x < (int16_t)(r.x + r.w) && y >= r.y && y < (int16_t)(r.y + r.h);
+}
+
+inline int32_t orient(const Node& a, const Node& b, const Node& c) {
+  return (int32_t)(b.x - a.x) * (int32_t)(c.y - a.y) -
+         (int32_t)(b.y - a.y) * (int32_t)(c.x - a.x);
+}
+
+inline bool segmentsCross(const Node& a, const Node& b, const Node& c, const Node& d) {
+  const int32_t d1 = orient(a, b, c);
+  const int32_t d2 = orient(a, b, d);
+  const int32_t d3 = orient(c, d, a);
+  const int32_t d4 = orient(c, d, b);
+  return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) &&
+         ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+}
+
+inline bool segmentHitsRect(const Node& a, const Node& b, const Rect& r) {
+  if (pointInRect(a.x, a.y, r) || pointInRect(b.x, b.y, r)) return true;
+  const Node tl{r.x, r.y};
+  const Node tr{(int16_t)(r.x + r.w), r.y};
+  const Node bl{r.x, (int16_t)(r.y + r.h)};
+  const Node br{(int16_t)(r.x + r.w), (int16_t)(r.y + r.h)};
+  return segmentsCross(a, b, tl, tr) || segmentsCross(a, b, tr, br) ||
+         segmentsCross(a, b, br, bl) || segmentsCross(a, b, bl, tl);
+}
+
+// The plate is checked with the CONSERVATIVE text width, so a font or string change cannot move a
+// node under the real plate later. The conservative plate contains the measured one.
+constexpr int16_t kPlateGuardW = (int16_t)(conservativeWidth(kSubChars, kSubMaxAdvance) +
+                                           2 * kPlatePadX);
+constexpr int16_t kPlateGuardH = (int16_t)(kTitleLineH + kTitleGap + kSubLineH + 2 * kPlatePadY);
+constexpr Rect kPlateGuard{(int16_t)((kScreenW - kPlateGuardW) / 2),
+                           (int16_t)(116 - kPlateGuardH / 2), kPlateGuardW, kPlateGuardH};
+constexpr Rect kTrailGuard{(int16_t)(kPlateGuard.x - 4), (int16_t)(kPlateGuard.y - 4),
+                           (int16_t)(kPlateGuard.w + 8), (int16_t)(kPlateGuard.h + 8)};
+
+// --------------------------------------------------------------------------------------------- nodes
+// 9 nodes, hand-placed: spread over the panel and NONE inside kPlateGuard. They are the brighter
+// stars a shooting star can leave from or land on.
+inline constexpr Node kNodes[] = {
+    {26, 34},   {92, 22},   {168, 30},  {238, 26},  {298, 44},
+    {24, 120},  {296, 120}, {58, 196},  {262, 200},
+};
+inline constexpr int kNodeCount = (int)(sizeof(kNodes) / sizeof(kNodes[0]));
+
+// --------------------------------------------------------------------------------------------- stars
+constexpr int kStarCount = 50;              // ~50 stars
+constexpr int kSmallStarCount = 40;         // 1 px dots
+constexpr int kBrightStarCount = 10;        // 2x2 stars (9 nodes + 1 spare bright star)
+constexpr uint32_t kStarfieldSeed = 0x541B7E11u;   // FIXED: the same sky every boot
+constexpr uint32_t kSkySeedFallback = 0x9E3779B9u;
+
+struct Star {
+  int16_t x = 0;
+  int16_t y = 0;
+  uint8_t bright = 1;        // 1 = 1 px dot, 2 = 2x2
+  uint8_t node = 0xFF;       // node index 0..8, or 0xFF for a plain star
+  uint16_t periodMs = 1500;  // twinkle period, 1500..4000
+  uint16_t phaseMs = 0;      // own phase, < periodMs
+};
+
+struct Starfield {
+  Star stars[kStarCount];
+};
+
+// A 64-step sine, 0 at 0, +255 at quarter, -255 at three quarters. The twinkle is this table, so
+// there is no float and no per-frame allocation.
+inline constexpr int16_t kSin64[64] = {
+    0,    25,   50,   74,   98,   120,  142,  162,  180,  197,  212,  225,  236,  244,  250,  254,
+    255,  254,  250,  244,  236,  225,  212,  197,  180,  162,  142,  120,  98,   74,   50,   25,
+    0,    -25,  -50,  -74,  -98,  -120, -142, -162, -180, -197, -212, -225, -236, -244, -250, -254,
+    -255, -254, -250, -244, -236, -225, -212, -197, -180, -162, -142, -120, -98,  -74,  -50,  -25,
+};
+
+inline uint32_t nextRand(uint32_t& s) {
+  // xorshift32: cheap, deterministic, and never zero for a non-zero seed.
+  s ^= s << 13;
+  s ^= s >> 17;
+  s ^= s << 5;
+  return s;
+}
+
+inline bool starNear(const Starfield& f, int count, int16_t x, int16_t y, int16_t minDist) {
+  for (int i = 0; i < count; ++i) {
+    const int16_t dx = (int16_t)(f.stars[i].x - x);
+    const int16_t dy = (int16_t)(f.stars[i].y - y);
+    if ((int32_t)dx * dx + (int32_t)dy * dy < (int32_t)minDist * minDist) return true;
+  }
+  return false;
+}
+
+// Same seed -> the same 50 stars, positions and twinkle phases. The first nine are the fixed nodes.
+inline void buildStarfield(Starfield& f, uint32_t seed) {
+  uint32_t rng = seed == 0 ? kSkySeedFallback : seed;
+  for (int i = 0; i < kStarCount; ++i) f.stars[i] = Star{};
+
+  int i = 0;
+  for (; i < kNodeCount; ++i) {
+    Star& st = f.stars[i];
+    st.x = kNodes[i].x;
+    st.y = kNodes[i].y;
+    st.bright = 2;
+    st.node = (uint8_t)i;
+    st.periodMs = (uint16_t)(1500 + nextRand(rng) % 2501u);
+    st.phaseMs = (uint16_t)(nextRand(rng) % st.periodMs);
+  }
+  // The one bright star that is not a node. It may sit anywhere; only NODES must avoid the plate.
+  for (; i < kNodeCount + 1; ++i) {
+    Star& st = f.stars[i];
+    for (int attempt = 0; attempt < 8; ++attempt) {
+      st.x = (int16_t)(nextRand(rng) % (uint32_t)kScreenW);
+      st.y = (int16_t)(nextRand(rng) % (uint32_t)kScreenH);
+      if (!starNear(f, i, st.x, st.y, 10)) break;
+    }
+    st.bright = 2;
+    st.node = 0xFF;
+    st.periodMs = (uint16_t)(1500 + nextRand(rng) % 2501u);
+    st.phaseMs = (uint16_t)(nextRand(rng) % st.periodMs);
+  }
+  // The 40 one-pixel stars.
+  for (; i < kStarCount; ++i) {
+    Star& st = f.stars[i];
+    for (int attempt = 0; attempt < 8; ++attempt) {
+      st.x = (int16_t)(nextRand(rng) % (uint32_t)kScreenW);
+      st.y = (int16_t)(nextRand(rng) % (uint32_t)kScreenH);
+      if (!starNear(f, i, st.x, st.y, 6)) break;
+    }
+    st.bright = 1;
+    st.node = 0xFF;
+    st.periodMs = (uint16_t)(1500 + nextRand(rng) % 2501u);
+    st.phaseMs = (uint16_t)(nextRand(rng) % st.periodMs);
+  }
+}
+
+// 64..255 = 25 %..100 % of white. The phase makes each star its own slow sine.
+inline uint8_t starBrightness(const Star& st, uint32_t nowMs) {
+  const uint32_t period = st.periodMs == 0 ? 1u : st.periodMs;
+  const uint32_t t = (uint32_t)(nowMs + st.phaseMs) % period;
+  const uint32_t idx = (t * 64u) / period;
+  const int32_t s = kSin64[idx & 63u];
+  return (uint8_t)(64u + (uint32_t)((s + 255) * 191 / 510));
+}
+
+// --------------------------------------------------------------------------------------------- shots
+constexpr int kMaxShots = 2;                 // at most two in the air
+constexpr uint32_t kShotSpeedPxS = 120;      // ~120 px/s on screen
+constexpr uint32_t kShotGapMinMs = 250;      // a new one 250-600 ms after a landing
+constexpr uint32_t kShotGapMaxMs = 600;
+constexpr int16_t kTrailLenPx = 80;          // ~70-90 px long
+constexpr int kTrailSegs = 8;                // drawn as 8 fading segments
+constexpr int16_t kHeadCoreR = 2;            // white-cyan head, 2-3 px
+constexpr int16_t kHeadGlowR = 3;
+
+constexpr int kMaxRings = 4;
+constexpr uint32_t kRingMs = 600;            // ring life
+constexpr int16_t kRingStartR = 3;
+constexpr int16_t kRingEndR = 16;
+
+struct Shot {
+  bool active = false;
+  uint8_t from = 0;
+  uint8_t to = 0;
+  uint32_t startMs = 0;
+  uint32_t durMs = 0;
+};
+
+struct Ring {
+  bool active = false;
+  uint8_t node = 0;
+  uint32_t startMs = 0;
+};
+
+struct State {
+  uint32_t rng = 0;
+  uint32_t startMs = 0;               // when the first frame was drawn
+  uint32_t lastArrivalMs = 0;
+  uint32_t arrivals = 0;
+  uint32_t frames = 0;
+  uint32_t nextSpawnMs = 0;
+  uint8_t inFlight = 0;
+  Starfield sky;
+  Shot shots[kMaxShots];
+  Ring rings[kMaxRings];
+};
+
+// Integer square root, only used when a shot is born (not per frame).
+inline uint32_t isqrt32(uint32_t v) {
+  uint32_t r = 0;
+  uint32_t bit = 1u << 30;
+  while (bit > v) bit >>= 2;
+  while (bit != 0) {
+    if (v >= r + bit) {
+      v -= r + bit;
+      r = (r >> 1) + bit;
+    } else {
+      r >>= 1;
+    }
+    bit >>= 2;
+  }
+  return r;
+}
+
+inline uint32_t nodeDistance(const Node& a, const Node& b) {
+  const int32_t dx = (int32_t)b.x - a.x;
+  const int32_t dy = (int32_t)b.y - a.y;
+  return isqrt32((uint32_t)(dx * dx + dy * dy));
+}
+
+inline uint32_t shotGapMs(uint32_t& rng) {
+  return kShotGapMinMs + nextRand(rng) % (kShotGapMaxMs - kShotGapMinMs + 1);
+}
+
+// A pair is valid when it is two DIFFERENT nodes and the straight path stays out of the plate (a
+// margin wider than the plate), so no shooting star crosses the text.
+inline bool shotPairOk(int a, int b) {
+  if (a < 0 || b < 0 || a >= kNodeCount || b >= kNodeCount || a == b) return false;
+  return !segmentHitsRect(kNodes[a], kNodes[b], kTrailGuard);
+}
+
+inline bool pickShotPair(uint32_t& rng, uint8_t& from, uint8_t& to) {
+  for (int attempt = 0; attempt < 64; ++attempt) {
+    const int a = (int)(nextRand(rng) % (uint32_t)kNodeCount);
+    const int b = (int)(nextRand(rng) % (uint32_t)kNodeCount);
+    if (shotPairOk(a, b)) {
+      from = (uint8_t)a;
+      to = (uint8_t)b;
+      return true;
+    }
+  }
+  // Deterministic fallback: the first valid pair in table order.
+  for (int a = 0; a < kNodeCount; ++a) {
+    for (int b = 0; b < kNodeCount; ++b) {
+      if (shotPairOk(a, b)) {
+        from = (uint8_t)a;
+        to = (uint8_t)b;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+inline void spawnShot(State& s, uint32_t now, int slot) {
+  Shot& t = s.shots[slot];
+  t = Shot{};
+  uint8_t from = 0;
+  uint8_t to = 0;
+  if (!pickShotPair(s.rng, from, to)) return;
+  t.active = true;
+  t.from = from;
+  t.to = to;
+  t.startMs = now;
+  const uint32_t dist = nodeDistance(kNodes[from], kNodes[to]);
+  t.durMs = dist * 1000u / kShotSpeedPxS;
+  if (t.durMs == 0) t.durMs = 1;
+  ++s.inFlight;
+}
+
+inline uint32_t shotEndMs(const Shot& t) { return t.startMs + t.durMs; }
+
+inline Node shotPoint(const Shot& t, uint32_t atMs) {
+  const Node& a = kNodes[t.from];
+  const Node& b = kNodes[t.to];
+  if (t.durMs == 0) return a;
+  if ((int32_t)(atMs - t.startMs) < 0) return a;
+  uint32_t elapsed = (uint32_t)(atMs - t.startMs);
+  if (elapsed > t.durMs) elapsed = t.durMs;
+  Node p;
+  p.x = (int16_t)((int32_t)a.x + ((int32_t)b.x - a.x) * (int32_t)elapsed / (int32_t)t.durMs);
+  p.y = (int16_t)((int32_t)a.y + ((int32_t)b.y - a.y) * (int32_t)elapsed / (int32_t)t.durMs);
+  return p;
+}
+
+// Trail segment i = 0 is the faintest/farthest, i = 7 the brightest/thickest next to the head.
+inline uint8_t trailAlpha(int i) {
+  static constexpr uint8_t kAlpha[kTrailSegs] = {24, 48, 74, 102, 134, 170, 210, 248};
+  return kAlpha[i < 0 ? 0 : (i >= kTrailSegs ? kTrailSegs - 1 : i)];
+}
+
+// Segment width in 1/256 px (strictly increasing). The renderer turns it into 1-3 px lines plus
+// extra parallel lines; the pure value is what the host test checks.
+inline uint16_t trailWidthQ8(int i) {
+  static constexpr uint16_t kWidth[kTrailSegs] = {128, 224, 320, 416, 512, 608, 704, 800};
+  return kWidth[i < 0 ? 0 : (i >= kTrailSegs ? kTrailSegs - 1 : i)];
+}
+
+inline uint8_t trailExtraLines(int i) {
+  const int idx = i < 0 ? 0 : (i >= kTrailSegs ? kTrailSegs - 1 : i);
+  return (uint8_t)(idx / 3);
+}
+
+inline void startRing(State& s, uint8_t node, uint32_t atMs) {
+  int slot = -1;
+  for (int i = 0; i < kMaxRings; ++i) {
+    if (!s.rings[i].active) {
+      slot = i;
+      break;
+    }
+  }
+  if (slot < 0) {
+    slot = 0;
+    for (int i = 1; i < kMaxRings; ++i) {
+      if ((int32_t)(s.rings[i].startMs - s.rings[slot].startMs) < 0) slot = i;
+    }
+  }
+  Ring& r = s.rings[slot];
+  r.active = true;
+  r.node = node;
+  r.startMs = atMs;
+}
+
+inline bool ringActive(const Ring& r, uint32_t now) {
+  return r.active && (uint32_t)(now - r.startMs) < kRingMs;
+}
+
+inline int16_t ringRadius(const Ring& r, uint32_t now) {
+  uint32_t t = (int32_t)(now - r.startMs) < 0 ? 0 : (uint32_t)(now - r.startMs);
+  if (t > kRingMs) t = kRingMs;
+  return (int16_t)(kRingStartR + (int32_t)(kRingEndR - kRingStartR) * (int32_t)t /
+                                      (int32_t)kRingMs);
+}
+
+inline uint8_t ringOpacity(const Ring& r, uint32_t now) {
+  uint32_t t = (int32_t)(now - r.startMs) < 0 ? 0 : (uint32_t)(now - r.startMs);
+  if (t >= kRingMs) return 0;
+  return (uint8_t)(255u - 255u * t / kRingMs);
+}
+
+inline void reset(State& s, uint32_t seed, uint32_t now) {
+  s = State{};
+  s.rng = seed == 0 ? 0x9E3779B9u : seed;
+  s.startMs = now;
+  s.lastArrivalMs = 0;
+  buildStarfield(s.sky, kStarfieldSeed);   // fixed seed: the star layout is the same every boot
+  spawnShot(s, now, 0);
+  s.nextSpawnMs = now + shotGapMs(s.rng);  // the second star is staggered, not in lockstep
+}
+
+// Advance one scheduler step at `now`. Pure: no drawing, no millis(). The caller ticks this before
+// drawing a frame (or on every pass; it is cheap and idempotent between events).
+inline void advance(State& s, uint32_t now) {
+  // Landings first. A long pass can pass more than one end, so the loop handles it; each landing
+  // signals the end rule, starts the node's amber ring, and schedules the next launch.
+  for (int i = 0; i < kMaxShots; ++i) {
+    Shot& t = s.shots[i];
+    if (!t.active) continue;
+    if ((int32_t)(now - shotEndMs(t)) < 0) continue;
+    const uint32_t land = shotEndMs(t);
+    t.active = false;
+    if (s.inFlight > 0) --s.inFlight;
+    s.lastArrivalMs = land;
+    ++s.arrivals;
+    startRing(s, t.to, land);
+    s.nextSpawnMs = land + shotGapMs(s.rng);
+  }
+
+  // Keep the sky alive: spawn only when a slot is free and the gap has passed. The inFlight guard
+  // is the one rule that makes "at most 2" true no matter what a caller seeds by hand.
+  if (s.inFlight < kMaxShots && (int32_t)(now - s.nextSpawnMs) >= 0) {
+    int slot = -1;
+    for (int i = 0; i < kMaxShots; ++i) {
+      if (!s.shots[i].active) {
+        slot = i;
+        break;
+      }
+    }
+    if (slot >= 0) {
+      spawnShot(s, now, slot);
+      s.nextSpawnMs = now + shotGapMs(s.rng);
+    }
+  }
+}
+
+// --------------------------------------------------------------------------------------------- end
+// The splash may end when a tap/key arrived, or when the HOLD has run >= kMinAnimMs AND a shooting
+// star landed after that mark, or at kMaxHoldMs whatever the animation is doing. `holdStartMs` is
+// the moment the shell entered its post-setup hold, never the first frame: setup() can take seconds.
+inline bool mayEnd(const State& s, uint32_t now, uint32_t holdStartMs, bool tapped) {
+  if (tapped) return true;
+  const uint32_t held = (uint32_t)(now - holdStartMs);
+  if (held >= kMaxHoldMs) return true;
+  if (held < kMinAnimMs) return false;
+  return (int32_t)(s.lastArrivalMs - (uint32_t)(holdStartMs + kMinAnimMs)) >= 0;
+}
+
+// S4: a touch that ended the splash may still be on the glass (or its DOWN may still be queued for
+// the first screen). The shell holds the hand-over until the release, or kReleaseWaitMs if the
+// panel never reports one. Pure so the host test can prove both halves.
+inline bool releaseWaitDone(uint32_t now, uint32_t waitStartMs, bool stillDown) {
+  if (!stillDown) return true;
+  return (uint32_t)(now - waitStartMs) >= kReleaseWaitMs;
+}
+
+// The one frame-rate limiter. `last` is updated only when a frame is due. A first call with
+// last = 0 at now = 0 is due (nothing has been drawn yet).
+inline bool frameDue(uint32_t now, uint32_t& last) {
+  if (last == 0 && now == 0) {
+    last = now;
+    return true;
+  }
+  if ((uint32_t)(now - last) < kFrameMs) return false;
+  last = now;
+  return true;
+}
+
+// A cheap blend used for the dim stars, the trail and the ring. Plain integer math, no floating
+// point: `a` is the coverage of `fg` over `bg`, 0..255.
 inline uint16_t blend565(uint16_t bg, uint16_t fg, uint8_t a) {
   const uint32_t br = (bg >> 11) & 0x1F, bgc = (bg >> 5) & 0x3F, bb = bg & 0x1F;
   const uint32_t fr = (fg >> 11) & 0x1F, fgc = (fg >> 5) & 0x3F, fb = fg & 0x1F;

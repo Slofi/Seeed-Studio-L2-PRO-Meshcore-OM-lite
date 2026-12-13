@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: MIT
-// S541 round R: the boot splash's pixels.
+// S541 round T: the boot splash's pixels. The picture is DEEP SPACE MESH.
 //
-// What is drawn (320x240, landscape, the app's dark theme):
-//   * the fixed mesh: 13 node dots and 22 thin faint links (splash_logic.h's hand-placed map),
-//   * 2-4 traces, each a bright fuchsia dot with a short fading tail along a 2-4 link chain; the
-//     chain itself is a faint line so the path reads, and the node a trace reaches flashes,
-//   * a dark rounded plate with "OM Lite" (font18, accent gold) and "DON'T PANIC" (font12,
-//     kAccInk) in front, and the build version dim at the bottom.
+// What is drawn (320x240, landscape):
+//   * a deep night-blue sky (#0a1020, not black) with a fixed 50-star field: 40 one-pixel dots and
+//     10 brighter 2x2 stars, each twinkling on its own slow sine (25-100 % white),
+//   * nine of the bright stars are nodes (splash_logic.h's hand-placed table); a faint cyan halo
+//     makes them read as a mesh without drawing any links,
+//   * up to two shooting stars: a white-cyan head with an ~80 px tail of 8 fading, thickening
+//     segments (~120 px/s), from one node to another; when one lands, the node gives a warm-amber
+//     ring pulse (3 -> 16 px, 600 ms),
+//   * a darker navy text plate with "OM Lite" (font18, gold), "DON'T PANIC" (font12, mint green)
+//     and the build version dim grey-blue at the bottom. The plate is drawn first and the stars
+//     inside it are redrawn at ~35 % brightness, so they read as dimmed, not hidden.
 //
 // The frame is the app's normal off-screen frame (omFrameBegin/omFrameEnd). During setup the tab
 // modules are not up yet, but the frame buffer is (omFrameInit ran right before begin()), so the
@@ -38,6 +43,10 @@ bool s_tapped = false;
 uint32_t s_lastFrameMs = 0;
 uint32_t s_worstUs = 0;
 
+// Stars inside the plate are drawn at this fraction of their twinkle brightness: the plate looks
+// translucent without a real alpha channel, and the sky still shows through.
+constexpr uint8_t kPlateStarDim = 90;   // 35 % of 255
+
 // The one input the splash takes: any touch (a tap, or a finger already down when the first frame
 // appears) ends it. The shell's hold loop also checks the Wake button and the Grove keyboard.
 void pollTouch() {
@@ -46,11 +55,12 @@ void pollTouch() {
   if (om::omTouch(x, y)) s_tapped = true;
 }
 
+int16_t iabs16(int16_t v) { return v < 0 ? (int16_t)-v : v; }
+
+// The plate body is already filled (before the stars); this draws its edge and the two lines.
 void drawText(lgfx::LovyanGFX* d, const TextLayout& layout) {
-  // The plate: opaque, so the moving mesh can never make the two lines hard to read.
-  d->fillRoundRect(layout.plateX, layout.plateY, layout.plateW, layout.plateH, 8,
-                   kScreen);
-  d->drawRoundRect(layout.plateX, layout.plateY, layout.plateW, layout.plateH, 8, kLine);
+  const uint16_t edge = blend565(kSplashPlate, kLine, 160);
+  d->drawRoundRect(layout.plateX, layout.plateY, layout.plateW, layout.plateH, 8, edge);
 
   d->setTextDatum(lgfx::textdatum_t::top_center);
   d->setFont(&om::font18);
@@ -58,7 +68,7 @@ void drawText(lgfx::LovyanGFX* d, const TextLayout& layout) {
   d->drawString("OM Lite", layout.titleX, layout.titleY);
 
   d->setFont(&om::font12);
-  d->setTextColor(kAccInk);
+  d->setTextColor(kSplashMint);
   d->drawString("DON'T PANIC", layout.subX, layout.subY);
 
   char version[40];
@@ -69,75 +79,98 @@ void drawText(lgfx::LovyanGFX* d, const TextLayout& layout) {
   om::useAppFont(d);   // leave the surface as every screen expects to find it
 }
 
+void drawStars(lgfx::LovyanGFX* d, const Rect& plate, uint32_t now) {
+  for (int i = 0; i < kStarCount; ++i) {
+    const Star& st = s_state.sky.stars[i];
+    const bool underPlate = pointInRect(st.x, st.y, plate);
+    const uint8_t bright = starBrightness(st, now);
+    const uint8_t alpha = underPlate ? (uint8_t)((uint16_t)bright * kPlateStarDim / 255u) : bright;
+    const uint16_t bg = underPlate ? kSplashPlate : kSplashSky;
+    const uint16_t ink = blend565(bg, kSplashStar, alpha);
+    if (st.bright >= 2) {
+      d->fillRect(st.x, st.y, 2, 2, ink);
+    } else {
+      d->drawPixel(st.x, st.y, ink);
+    }
+    // The nine nodes get one faint cyan halo; the mesh is in the sky, not drawn over it.
+    if (st.node < kNodeCount) {
+      d->drawCircle(st.x, st.y, 3, blend565(bg, kSplashTrail, underPlate ? 14 : 38));
+    }
+  }
+}
+
+void drawShot(lgfx::LovyanGFX* d, const Shot& t, uint32_t now) {
+  if (!t.active) return;
+  if ((int32_t)(now - t.startMs) < 0) return;
+
+  // Boundary points of the eight tail segments: p[0] is the oldest/faintest, p[8] the head.
+  Node p[kTrailSegs + 1];
+  for (int k = 0; k <= kTrailSegs; ++k) {
+    const uint32_t behind = (uint32_t)kTrailLenPx * (uint32_t)(kTrailSegs - k) / kTrailSegs;
+    const uint32_t at = now - behind * 1000u / kShotSpeedPxS;
+    p[k] = shotPoint(t, at);
+  }
+
+  for (int s = 0; s < kTrailSegs; ++s) {
+    // Before the launch has travelled a segment's distance its two ends are still the from node;
+    // drawing those zero-length segments would stack eight colours into one bright blob.
+    if (p[s].x == p[s + 1].x && p[s].y == p[s + 1].y) continue;
+    const uint16_t col = blend565(kSplashSky, kSplashTrail, trailAlpha(s));
+    const int16_t dx = (int16_t)(p[s + 1].x - p[s].x);
+    const int16_t dy = (int16_t)(p[s + 1].y - p[s].y);
+    d->drawLine(p[s].x, p[s].y, p[s + 1].x, p[s + 1].y, col);
+    // Thicker toward the head: extra parallel 1 px lines. The pure width (trailWidthQ8) is what the
+    // host test checks; this is its raster form (1-3 px).
+    const int ex = iabs16(dx) >= iabs16(dy) ? 0 : 1;
+    const int ey = ex == 0 ? 1 : 0;
+    const uint8_t extra = trailExtraLines(s);
+    for (uint8_t e = 1; e <= extra; ++e) {
+      d->drawLine((int16_t)(p[s].x + ex * e), (int16_t)(p[s].y + ey * e),
+                  (int16_t)(p[s + 1].x + ex * e), (int16_t)(p[s + 1].y + ey * e), col);
+    }
+  }
+
+  const Node head = shotPoint(t, now);
+  d->fillCircle(head.x, head.y, kHeadGlowR, kSplashTrail);
+  d->fillCircle(head.x, head.y, kHeadCoreR, kSplashStar);
+}
+
+void drawRings(lgfx::LovyanGFX* d, uint32_t now) {
+  for (int i = 0; i < kMaxRings; ++i) {
+    const Ring& r = s_state.rings[i];
+    if (!ringActive(r, now)) continue;
+    const uint8_t a = ringOpacity(r, now);
+    const uint16_t ink = blend565(kSplashSky, kSplashRing, a);
+    const int16_t radius = ringRadius(r, now);
+    const Node& n = kNodes[r.node];
+    d->drawCircle(n.x, n.y, radius, ink);
+    if (radius > 4) d->drawCircle(n.x, n.y, (int16_t)(radius - 1), ink);   // ~2 px ring
+  }
+}
+
 void drawFrame(uint32_t now) {
   const uint32_t startUs = micros();
   om::omFrameBegin();
   lgfx::LovyanGFX* d = om::om_display();
   if (d != nullptr) {
-    d->fillScreen(kBg);
+    d->fillScreen(kSplashSky);
 
-    // Thin faint links. kLine is already the app's separator grey; one blend keeps the mesh behind
-    // the traces without competing with them.
-    const uint16_t linkInk = blend565(kBg, kLine, 170);
-    for (int i = 0; i < kLinkCount; ++i) {
-      const Node& a = kNodes[kLinks[i].a];
-      const Node& b = kNodes[kLinks[i].b];
-      d->drawLine(a.x, a.y, b.x, b.y, linkInk);
-    }
-
-    // Each trace's own chain, a little more present than the background mesh.
-    const uint16_t chainInk = blend565(kBg, kTraceLine, 70);
-    for (int i = 0; i < kMaxInFlight; ++i) {
-      const Trace& t = s_state.traces[i];
-      if (!t.active) continue;
-      for (int hop = 0; hop < t.links; ++hop) {
-        const Node& a = kNodes[t.path[hop]];
-        const Node& b = kNodes[t.path[hop + 1]];
-        d->drawLine(a.x, a.y, b.x, b.y, chainInk);
-      }
-    }
-
-    // Repeater dots: a dim green body with one brighter pixel, small enough to stay a background.
-    const uint16_t nodeInk = blend565(kBg, kGreen, 115);
-    const uint16_t nodeCore = blend565(kBg, kGreen, 180);
-    for (int i = 0; i < kNodeCount; ++i) {
-      d->fillCircle(kNodes[i].x, kNodes[i].y, 2, nodeInk);
-      d->drawPixel(kNodes[i].x, kNodes[i].y, nodeCore);
-    }
-
-    // The traces: tail first (the newer samples on top), then the bright head with a dark edge.
-    const uint16_t tailInk[4] = {
-        blend565(kBg, kTraceDot, 150),
-        blend565(kBg, kTraceDot, 105),
-        blend565(kBg, kTraceDot, 65),
-        blend565(kBg, kTraceDot, 32),
-    };
-    for (int i = 0; i < kMaxInFlight; ++i) {
-      const Trace& t = s_state.traces[i];
-      if (!t.active) continue;
-      for (int k = 3; k >= 0; --k) {
-        const Node p = tracePoint(t, now - (uint32_t)(k * 30));
-        d->fillCircle(p.x, p.y, k == 0 ? 2 : 1, tailInk[k]);
-      }
-      const Node head = tracePoint(t, now);
-      d->fillCircle(head.x, head.y, 3, kTraceDotOutline);
-      d->fillCircle(head.x, head.y, 2, kTraceDot);
-    }
-
-    // A reached node flashes: a filled fuchsia dot and one faint ring, for kFlashMs.
-    for (int i = 0; i < kNodeCount; ++i) {
-      if ((int32_t)(s_state.flashUntil[i] - now) <= 0) continue;
-      d->fillCircle(kNodes[i].x, kNodes[i].y, 4, kTraceDot);
-      d->drawCircle(kNodes[i].x, kNodes[i].y, 7,
-                    blend565(kBg, kTraceRing, 110));
-    }
-
-    // The text. Widths come from the fonts that are actually set, so a face change moves the plate.
+    // Widths come from the fonts that are actually set, so a face change moves the plate. The plate
+    // is laid out (and filled) BEFORE the stars, so the stars under it can be dimmed over it.
     d->setFont(&om::font18);
     const int16_t titleW = (int16_t)d->textWidth("OM Lite");
     d->setFont(&om::font12);
     const int16_t subW = (int16_t)d->textWidth("DON'T PANIC");
-    drawText(d, textLayout(titleW, kTitleLineH, subW, kSubLineH));
+    const TextLayout layout = textLayout(titleW, kTitleLineH, subW, kSubLineH);
+    const Rect plate{layout.plateX, layout.plateY, layout.plateW, layout.plateH};
+    d->fillRoundRect(layout.plateX, layout.plateY, layout.plateW, layout.plateH, 8,
+                     kSplashPlate);
+
+    drawStars(d, plate, now);
+
+    for (int i = 0; i < kMaxShots; ++i) drawShot(d, s_state.shots[i], now);
+    drawRings(d, now);
+    drawText(d, layout);
   }
   om::omFrameEnd();
   const uint32_t us = micros() - startUs;
@@ -148,8 +181,9 @@ void drawFrame(uint32_t now) {
 }  // namespace
 
 void begin(uint32_t nowMs) {
-  // A real seed: two clocks and a multiply, so every boot's traces differ, while a fixed seed still
-  // replays the same animation in the host test.
+  // A real seed: two clocks and a multiply, so every boot's shooting stars differ, while a fixed
+  // seed still replays the same animation in the host test. The STAR LAYOUT ignores this seed and
+  // uses kStarfieldSeed, so the sky itself is identical on every boot.
   const uint32_t seed = (uint32_t)micros() ^ (nowMs * 2654435761u) ^ 0xA5C31E27u;
   reset(s_state, seed, nowMs);
   s_live = true;

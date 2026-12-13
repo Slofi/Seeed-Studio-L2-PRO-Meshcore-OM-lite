@@ -37,6 +37,10 @@ constexpr int kPinnedPathLineW = 5;   // S541: thicker (was 3), plus a 1 px dark
 constexpr int16_t kPinnedHopDotR = 4;   // S541: a bigger dot for the thicker line
 constexpr int16_t kPinnedSenderRingR = 5;
 constexpr int16_t kPinnedCloseArm = 4;
+// S541 round D: the heard direct path's first leg is dashed, same cyan, thinner, 4 px on / 4 px off.
+constexpr int kPinnedHeardLineW = 2;
+constexpr int32_t kPinnedDashOn = 4;
+constexpr int32_t kPinnedDashOff = 4;
 
 // EST-372: a tab coming out of the right edge. The rounded left corners are the visible ones; the
 // rectangle is extended past the screen by the radius, so the right corners are clipped away and
@@ -255,6 +259,25 @@ void drawTrace(lgfx::LovyanGFX* d, const TraceFrame& f, bool movingOnly) {
 constexpr int32_t kPinnedClipMargin = 8;    // S541 review: lines clipped just past the edge
 constexpr int32_t kPinnedMarkMargin = 64;   // marks/labels this far off the edge may still show
 
+// S541 round D: one dashed leg. 4 px drawn, 4 px skipped, measured along the longer axis so the
+// dashes stay the same length whatever the slope. The segment is already clipped to the screen.
+void drawDashedLeg(lgfx::LovyanGFX* d, int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
+  const int32_t dx = x1 - x0, dy = y1 - y0;
+  const int32_t ax = dx < 0 ? -dx : dx;
+  const int32_t ay = dy < 0 ? -dy : dy;
+  const int32_t steps = ax >= ay ? ax : ay;
+  if (steps <= 0) return;
+  for (int32_t at = 0; at < steps; at += kPinnedDashOn + kPinnedDashOff) {
+    int32_t end = at + kPinnedDashOn;
+    if (end > steps) end = steps;
+    const int32_t xa = x0 + (dx * at) / steps;
+    const int32_t ya = y0 + (dy * at) / steps;
+    const int32_t xb = x0 + (dx * end) / steps;
+    const int32_t yb = y0 + (dy * end) / steps;
+    blendLine(d, (int)xa, (int)ya, (int)xb, (int)yb, kPinnedPath, 255, kPinnedHeardLineW);
+  }
+}
+
 void drawPinnedPathLines(lgfx::LovyanGFX* d, const MapPinnedPath& p) {
   const int32_t fw = (int32_t)d->width(), fh = (int32_t)d->height();
   for (int i = 1; i < p.count; ++i) {
@@ -263,6 +286,12 @@ void drawPinnedPathLines(lgfx::LovyanGFX* d, const MapPinnedPath& p) {
     // S541 review: clip first (a zoomed-in long route is far past the screen; see pathClipSegment).
     if (!pathClipSegment(x0, y0, x1, y1, -kPinnedClipMargin, -kPinnedClipMargin,
                          fw + kPinnedClipMargin, fh + kPinnedClipMargin)) {
+      continue;
+    }
+    // S541 round D: the first leg of a heard direct path is dashed and thinner: hops before the
+    // first one heard may be missing, so this leg is less certain than the rest.
+    if (i == 1 && p.dashedFirst) {
+      drawDashedLeg(d, x0, y0, x1, y1);
       continue;
     }
     // blendLine widens the line on ONE side, along the minor axis. The dark edge is 2 px wider and

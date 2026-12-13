@@ -12,10 +12,11 @@ namespace ui {
 void pathWindowBuild(PathWindowModel* out, const uint8_t* path, uint8_t hashSize, uint8_t count,
                      PathHopLookup lookup, void* ctx, const char* sender, bool senderHasPos,
                      int32_t senderLatE6, int32_t senderLonE6, bool hasUs, int32_t usLatE6,
-                     int32_t usLonE6) {
+                     int32_t usLonE6, bool heardCopy) {
   if (out == nullptr) return;
   *out = PathWindowModel();
   out->hashSize = hashSize;
+  out->heardCopy = heardCopy;
   out->senderHasPos = senderHasPos;
   out->senderLatE6 = senderLatE6;
   out->senderLonE6 = senderLonE6;
@@ -72,6 +73,9 @@ int pathWindowHeadline(const PathWindowModel& m, char* out, size_t cap) {
 
 int pathWindowSubtitle(const PathWindowModel& m, char* out, size_t cap) {
   if (out == nullptr || cap == 0) return 0;
+  // S541 round D: a direct path rebuilt from an earlier heard copy. Short, and the middle dot is the
+  // one the rest of the UI uses.
+  if (m.heardCopy) return snprintf(out, cap, "from %s \xC2\xB7 heard copy", m.sender);
   return snprintf(out, cap, "from %s", m.sender);
 }
 
@@ -199,6 +203,12 @@ int pathPinnedBuild(const PathWindowModel& w, PinnedPath* out) {
     }
   }
   if (w.hasUs) addPoint(PathPointKind::Self, w.usLatE6, w.usLonE6, "");
+  // S541 round D: only a heard direct path's SENDER -> FIRST HEARD HOP leg is dashed. If the sender
+  // has no position, or that first hop has none (then gapBefore[1] is already true), there is no
+  // such leg to draw, so the flag stays false.
+  out->dashedFirst = w.heardCopy && out->count >= 2 &&
+                     (PathPointKind)out->pts[0].kind == PathPointKind::Sender &&
+                     (PathPointKind)out->pts[1].kind == PathPointKind::Hop && !out->gapBefore[1];
   out->set = out->count > 0;
   return out->count;
 }

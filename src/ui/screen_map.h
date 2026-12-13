@@ -35,6 +35,9 @@ struct MapPinnedPath {
   int count = 0;
   MapPinnedPoint pts[kPathPinnedMaxPoints];
   bool gapBefore[kPathPinnedMaxPoints] = {};
+  // S541 round D: draw the sender -> first heard hop leg dashed (a heard direct path may miss the
+  // hops before it). False for a flood message and when that leg is not drawable.
+  bool dashedFirst = false;
 };
 
 struct MapView {

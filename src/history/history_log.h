@@ -136,10 +136,14 @@ struct Msg {
   bool ackReal() const { return (flags & 0x02) != 0; }
   bool mine() const { return (flags & 0x04) != 0; }
   bool dm() const { return (flags & 0x08) != 0; }
+  // S541 round D: the path came from an earlier copy the radio heard. Bit 4 of the EXISTING flags
+  // byte: no record length changes and an older reader simply ignores it.
+  bool pathHeard() const { return (flags & 0x10) != 0; }
   void setWallReal(bool on) { flags = (uint8_t)(on ? (flags | 0x01) : (flags & ~0x01)); }
   void setAckReal(bool on) { flags = (uint8_t)(on ? (flags | 0x02) : (flags & ~0x02)); }
   void setMine(bool on) { flags = (uint8_t)(on ? (flags | 0x04) : (flags & ~0x04)); }
   void setDm(bool on) { flags = (uint8_t)(on ? (flags | 0x08) : (flags & ~0x08)); }
+  void setPathHeard(bool on) { flags = (uint8_t)(on ? (flags | 0x10) : (flags & ~0x10)); }
 };
 
 // Fills the length fields and copies name/text/path from a caller's buffers.

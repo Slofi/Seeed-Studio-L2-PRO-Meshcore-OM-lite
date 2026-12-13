@@ -62,8 +62,9 @@ void showPoint(double lat, double lon, const char* name);   // "Show on map"
 // against the same contact table the Map's markers and traces use (name, has-position, coordinates).
 // pinPath turns that model into the Map's own pinned-path store (micro-degrees), fits the view and
 // drops the follow lock; the store survives leaving the Map and is replaced by the next pin.
+// S541 round D: `heardCopy` marks a DIRECT DM's path rebuilt from an earlier copy the radio heard.
 void buildPathWindow(const char* sender, const uint8_t* path, uint8_t hashSize, uint8_t hops,
-                     ui::PathWindowModel* out);
+                     bool heardCopy, ui::PathWindowModel* out);
 void pinPath(const ui::PathWindowModel& w);
 
 // EST-417: the CardKB's plain arrows pan, Fn+Up / Fn+Down zoom. panStep takes the DRAG's path (clear

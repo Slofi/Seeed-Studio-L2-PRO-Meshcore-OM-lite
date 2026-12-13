@@ -892,6 +892,7 @@ static void addStoredMsg(const om::history::Msg& h, bool dm, const char* chanNam
   m.path = nullptr;
   m.pathHashSize = 1;
   m.pathHashCount = 0;
+  m.pathHeard = h.pathHeard();   // S541 D: the card's "heard copy" bit survives a reboot
   if (h.pathLen > 0) {
     m.path = h.path;
     m.pathHashSize = h.pathHashSize;
@@ -945,6 +946,7 @@ static void refreshChatMessages() {
       m.path = nullptr;
       m.pathHashSize = 1;
       m.pathHashCount = 0;
+      m.pathHeard = dm.pathHeard != 0;   // S541 D: a DIRECT DM's path rebuilt from a heard copy
       m.repeats = 0;
       if (dm.pathCount > 0) {
         m.path = dm.path;
@@ -990,6 +992,7 @@ static void refreshChatMessages() {
     m.path = om::meshMsgPath(i, &hs, &hc);
     m.pathHashSize = hs;
     m.pathHashCount = hc;
+    m.pathHeard = false;   // S541 D: only a direct DM rebuilt from a heard copy
     m.repeats = om::meshMsgHeardRepeats(i);
   }
 }
@@ -1414,7 +1417,8 @@ static void handleSheetAction(const om::ui::ChatHitResult& hit) {
     case om::ui::SheetAction::Path: {
       // S541 round B: the row opens the path window. The bytes are copied into g_pathWin NOW, so the
       // ring may shift while the window is open; the message sheet closes in the same step.
-      om::map_tab::buildPathWindow(m.name, m.path, m.pathHashSize, m.pathHashCount, &g_pathWin);
+      om::map_tab::buildPathWindow(m.name, m.path, m.pathHashSize, m.pathHashCount, m.pathHeard,
+                                   &g_pathWin);
       g_bubMenuSeq = 0;
       g_pathWinOpen = true;
       g_pathWinScroll = 0;

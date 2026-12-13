@@ -40,6 +40,7 @@
 #include "rptr_link.h"   // EST-358: the repeater session's hooks (see rptr_link.h)
 #include "channels.h"
 #include "crash_report.h"
+#include "dm_path_heard.h"   // S541 round D: the copies a DIRECT DM's path is rebuilt from
 #include "history_store.h"
 #include "ble_model.h"
 #include "ble_transport.h"
@@ -463,9 +464,26 @@ using ui::DmMsg;   // the ring's message layout (ui/dm_ring.h), also the facade'
 // EST-357: 10,708 B of internal .bss moved to a PSRAM allocation in meshLinkBegin().
 om::ui::DmRing* s_dmRing = nullptr;
 
+// S541 round D: the recent DIRECT TXT copies the radio heard, fed from target.cpp's raw-packet
+// hook BEFORE MeshCore consumes the path. Its pure half is dm_path_heard.h; this object is the one
+// static instance in the firmware (about 1.3 KB of .bss, see the round D notes).
+om::heard::RecentCopies s_heardDirect;
+
 // The sent DMs waiting for an ACK. The companion's own timeout (est_timeout from sendMessage) is
 // what decides "not confirmed", and the same 4-byte hash proves "delivered".
 om::ui::DmDeliveryTable s_dmDelivery;
+
+// S541 round D: copy a heard copy's path into a DM. The packet's own path is replaced only when the
+// heard copy is longer; that is the whole "no stored route, only received data" rule.
+void setDmHeardPath(DmMsg& m, const om::heard::Copy& c) {
+  m.pathHashSize = c.pathHashSize;
+  m.pathCount = c.pathCount;
+  if (c.pathCount > 0) {
+    memcpy(m.path, c.path, (size_t)c.pathCount * (size_t)c.pathHashSize);
+  }
+  m.hops = (int8_t)c.pathCount;
+  m.pathHeard = 1;
+}
 
 // --- EST-348: a DM's history record ---------------------------------------------------------------
 history::Msg histFromDm(const DmMsg& m) {
@@ -482,6 +500,9 @@ history::Msg histFromDm(const DmMsg& m) {
   h.hops = m.hops;
   h.snr4 = m.snr4;
   history::msgSetPath(h, m.path, m.pathHashSize, m.pathCount);
+  // S541 round D: bit 4 of the existing flags byte. The record's length is unchanged, so a card
+  // written by round C still reads and an older reader just ignores the bit.
+  h.setPathHeard(m.pathHeard != 0);
   history::msgSetText(h, m.name, m.text);
   return h;
 }
@@ -538,11 +559,15 @@ void storeDm(const ContactInfo& from, mesh::Packet* pkt, const char* text) {
   // THE allocation, shared with meshDmSend(): seq = newest + 1, slot = seq % ring, committed here.
   DmMsg& m = *s_dmRing->alloc((uint8_t)(thread < 0 ? om::ui::kDmNoThread : thread), false);
   m.state = (uint8_t)om::ui::DmState::Delivered;   // received: nothing to confirm
-  m.ts = millis() / 1000;
+  const uint32_t nowMs = millis();
+  m.ts = nowMs / 1000;
   m.wall = timeKeeper().now();
   m.wallReal = timeKeeper().realSinceBoot() ? 1 : 0;
-  m.hops = pkt ? (int8_t)pkt->getPathHashCount() : -1;
   m.snr4 = pkt ? (int8_t)lroundf(pkt->getSNR() * 4.0f) : 0;
+  m.pathHeard = 0;
+  m.pathKey = 0;
+  m.pathKeyLen = 0;
+  m.heardMs = nowMs;
   {
     uint8_t hs = pkt ? pkt->getPathHashSize() : 0;
     uint8_t hc = pkt ? pkt->getPathHashCount() : 0;
@@ -550,9 +575,30 @@ void storeDm(const ContactInfo& from, mesh::Packet* pkt, const char* text) {
       hs = 0;
       hc = 0;
     }
+    m.hops = pkt ? (int8_t)hc : -1;
+    // S541 round D: a DIRECT packet's path was consumed hop by hop, so the delivered copy usually
+    // carries none. The raw hook heard an earlier copy of the SAME payload; if that copy listed
+    // more hops, those hops ARE the path this radio received. The key is kept in RAM so a copy
+    // heard up to 5 s after delivery can still lengthen it. A flood DM keeps its own path.
+    if (pkt != nullptr && pkt->isRouteDirect()) {
+      const om::heard::Key key = om::heard::keyFor(pkt->payload, pkt->payload_len);
+      if (key.valid) {
+        m.pathKey = key.hash;
+        m.pathKeyLen = key.len;
+        om::heard::Copy heard;
+        if (s_heardDirect.longest(key, nowMs, om::heard::kDirectAdoptWindowMs, &heard) &&
+            heard.pathCount > hc) {
+          hs = heard.pathHashSize;
+          hc = heard.pathCount;
+          memcpy(m.path, heard.path, (size_t)hc * (size_t)hs);
+          m.hops = (int8_t)hc;
+          m.pathHeard = 1;
+        }
+      }
+    }
     m.pathHashSize = hs;
     m.pathCount = hc;
-    if (hc > 0) memcpy(m.path, pkt->path, (size_t)hc * hs);
+    if (hc > 0 && m.pathHeard == 0) memcpy(m.path, pkt->path, (size_t)hc * hs);
   }
   snprintf(m.name, sizeof(m.name), "%s", from.name);
   snprintf(m.text, sizeof(m.text), "%s", text ? text : "");
@@ -1325,6 +1371,7 @@ bool meshLinkBegin() {
     return false;
   }
   s_dmRing->reset();
+  s_heardDirect.reset();   // S541 round D: a reboot starts with no heard direct copies
   Serial.printf("[mc] message rings: channel %u B, DM %u B in PSRAM\n",
                 (unsigned)(sizeof(Msg) * kMsgRing), (unsigned)sizeof(om::ui::DmRing));
 
@@ -1739,6 +1786,44 @@ int meshChatClear(int channelIdx) {
 }
 
 // --- direct messages -----------------------------------------------------------------------------
+// S541 round D: called from target.cpp's raw-packet hook, BEFORE MeshCore consumes the path. Stores
+// every DIRECT TXT copy it sees and lets a copy heard up to 5 s AFTER a delivery lengthen that DM's
+// path (RAM only: the history format has no path-update record kind, so the card keeps the path the
+// delivery stored). Returns true when the frame was a direct TXT copy.
+bool meshNoteHeardDirectCopy(const uint8_t* raw, int len, uint32_t nowMs) {
+  om::heard::DirectTxtCopy c;
+  if (!om::heard::parseDirectTxt(raw, len, &c)) return false;
+  const om::heard::Key key = om::heard::keyFor(raw + c.payloadOffset, c.payloadLen);
+  if (!s_heardDirect.noteParsed(c, key, nowMs)) return false;
+  if (s_dmRing == nullptr) return true;
+
+  // The DM a late copy can update: a received direct message whose payload key matches, delivered
+  // no more than kDirectLateWindowMs ago, and shorter than this copy's path.
+  for (int slot = 0; slot < om::ui::kDmRing; ++slot) {
+    const DmMsg* seen = s_dmRing->slotAt(slot);
+    if (seen == nullptr || seen->seq == 0 || seen->mine) continue;
+    if (seen->pathKeyLen == 0) continue;
+    const om::heard::Key dmKey{seen->pathKey, seen->pathKeyLen, true};
+    if (!om::heard::canUpdateAfterDelivery(om::heard::sameKey(dmKey, key), seen->heardMs,
+                                           nowMs, seen->pathCount, c.pathCount,
+                                           om::heard::kDirectLateWindowMs)) {
+      continue;
+    }
+    DmMsg* m = s_dmRing->find(seen->seq);
+    if (m == nullptr) continue;
+    om::heard::Copy heard;
+    heard.pathHashSize = c.pathHashSize;
+    heard.pathCount = c.pathCount;
+    memcpy(heard.path, c.path, (size_t)c.pathCount * (size_t)c.pathHashSize);
+    setDmHeardPath(*m, heard);
+    s_dmRing->bumpSerial();   // redraw the chat, no arrival chime (recvSerial stays)
+    // Counts only: no message body, no sender and no position (rule 9).
+    Serial.printf("[mc] DM seq %lu path: %u hop(s) from a later copy\n", (unsigned long)m->seq,
+                  (unsigned)m->pathCount);
+  }
+  return true;
+}
+
 // EST-357: the ring is a PSRAM pointer now, so the facade's read side answers empty if the allocation
 // never happened (meshLinkBegin refused). Nothing here may dereference a null on a draw path.
 int meshDmCount() { return s_dmRing != nullptr ? s_dmRing->threadCount() : 0; }
@@ -1949,6 +2034,7 @@ bool meshHistoryBegin(bool sdOk) {
       m.snr4 = h.snr4;
       m.pathHashSize = h.pathHashSize;
       m.pathCount = h.pathCount;
+      m.pathHeard = h.pathHeard() ? 1 : 0;   // S541 D: the card keeps the "heard copy" mark
       if (h.pathLen > 0) memcpy(m.path, h.path, h.pathLen);
       snprintf(m.name, sizeof(m.name), "%s", h.name);
       snprintf(m.text, sizeof(m.text), "%s", h.text);

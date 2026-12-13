@@ -37,12 +37,19 @@ struct DmMsg {
   int8_t snr4;
   uint8_t pathHashSize;
   uint8_t pathCount;
+  // S541 round D: a DIRECT DM's path was reconstructed from an earlier copy the radio heard (not
+  // from the delivered packet, whose path MeshCore had already consumed to zero). RAM only for the
+  // late-update key and clock; the history record carries only the boolean (flags bit 4).
+  uint8_t pathHeard;
   uint32_t seq;
   uint32_t logId;    // EST-348: the on-card history id (0 = not stored yet)
   uint32_t ts;       // uptime seconds when stored
   uint32_t wall;     // system-clock seconds then
   uint32_t ackWall;  // system-clock seconds when the ACK arrived
   uint32_t wireTs;   // the timestamp in the packet (resends reuse it)
+  uint32_t pathKey;  // S541 D: FNV-1a of the direct packet's payload, for a late longer copy
+  uint32_t heardMs;  // S541 D: millis() when the DM was delivered (the 5 s late window)
+  uint16_t pathKeyLen;
   char name[kMeshNameCap];
   char text[kMeshTextCap];
   uint8_t path[kMeshPathMax];

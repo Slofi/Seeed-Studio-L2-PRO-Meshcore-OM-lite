@@ -41,6 +41,10 @@ struct ChatMsgView {
   const uint8_t* path = nullptr;
   uint8_t pathHashSize = 1;
   uint8_t pathHashCount = 0;
+  // S541 round D: a DIRECT DM's path was rebuilt from an earlier copy the radio heard, so the hops
+  // before the first one drawn may be missing. The Path window says so on line 2 and the Map draws
+  // the first leg dashed.
+  bool pathHeard = false;
   int repeats = 0;          // own message: times we heard our packet repeated by others
 };
 

@@ -58,6 +58,9 @@ struct PathWindowModel {
   uint8_t path[kPathMaxSize] = {};
   uint8_t hashSize = 1;
   uint8_t hopCount = 0;
+  // S541 round D: the path came from an earlier copy the radio heard, so the hops before the first
+  // one may be missing. Line 2 says "heard copy" and the Map draws the first leg dashed.
+  bool heardCopy = false;
   char sender[kPathNameCap] = "";
   PathHop hops[kPathMaxHops];
   bool senderHasPos = false;
@@ -75,7 +78,7 @@ struct PathWindowModel {
 void pathWindowBuild(PathWindowModel* out, const uint8_t* path, uint8_t hashSize, uint8_t count,
                      PathHopLookup lookup, void* ctx, const char* sender, bool senderHasPos,
                      int32_t senderLatE6, int32_t senderLonE6, bool hasUs, int32_t usLatE6,
-                     int32_t usLonE6);
+                     int32_t usLonE6, bool heardCopy = false);
 
 // "Path · N hops" (1 hop singular) and "from <sender>". The screen draws both; the host test pins the
 // singular/plural rule here, not in the drawing.
@@ -131,6 +134,10 @@ struct PinnedPath {
   // gapBefore[0] is always false.
   bool gapBefore[kPathPinnedMaxPoints] = {};
   uint8_t gaps = 0;
+  // S541 round D: a HEARD direct path's first leg (sender -> first heard hop) is dashed, because
+  // hops before that hop may not have been heard at all. Only set when pts[1] is that hop and there
+  // is no gap before it.
+  bool dashedFirst = false;
 };
 
 // Build the pinned route from the window model. Sender only when its contact has a position, every

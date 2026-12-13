@@ -397,6 +397,7 @@ void build(ui::MapView& v, bool sampleTrace) {
   if (s_pinnedPath.set) {
     v.pinned.live = true;
     v.pinned.count = 0;
+    v.pinned.dashedFirst = s_pinnedPath.dashedFirst;   // S541 D: heard direct path
     for (int i = 0; i < s_pinnedPath.count; ++i) {
       int x = 0, y = 0;
       if (!om::mapProject((double)s_pinnedPath.pts[i].latE6 / 1e6,
@@ -582,7 +583,7 @@ void showPoint(double lat, double lon, const char* name) {
 // position comes from its contact; our own point is the trace store's own fix (s_traceSelf), not a
 // second GPS read.
 void buildPathWindow(const char* sender, const uint8_t* path, uint8_t hashSize, uint8_t hops,
-                     ui::PathWindowModel* out) {
+                     bool heardCopy, ui::PathWindowModel* out) {
   if (out == nullptr) return;
   bool senderHasPos = false;
   int32_t senderLatE6 = 0;
@@ -597,7 +598,8 @@ void buildPathWindow(const char* sender, const uint8_t* path, uint8_t hashSize, 
 #endif
   traceRememberSelf();
   ui::pathWindowBuild(out, path, hashSize, hops, pathHopLookup, nullptr, sender, senderHasPos,
-                      senderLatE6, senderLonE6, s_traceSelfKnown, s_traceSelfLatE6, s_traceSelfLonE6);
+                      senderLatE6, senderLonE6, s_traceSelfKnown, s_traceSelfLatE6, s_traceSelfLonE6,
+                      heardCopy);
 }
 
 // S541 round B: pin the window's route on the Map. The store keeps micro-degrees; the view is fitted

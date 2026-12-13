@@ -90,6 +90,11 @@ int meshChatClear(int channelIdx);
 // seq / wall / real / hops / SNR rules as channel messages and an unread count. A thread exists as
 // soon as a DM arrives OR the user opens one from the Nodes menu, so an empty thread can be written
 // to (EST-342).
+//
+// S541 round D: called from target.cpp's raw-packet hook BEFORE MeshCore consumes the path. It keeps
+// the recent DIRECT TXT copies this radio heard (16, overwrite oldest) and lets a copy heard up to
+// 5 s after a delivery lengthen that DM's path. Returns true when the frame was a direct TXT copy.
+bool meshNoteHeardDirectCopy(const uint8_t* raw, int len, uint32_t nowMs);
 int meshDmCount();
 const char* meshDmName(int idx);
 int meshDmUnread(int idx);   // messages received from that contact since it was last cleared

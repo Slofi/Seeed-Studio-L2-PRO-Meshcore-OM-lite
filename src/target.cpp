@@ -11,6 +11,7 @@
 
 #include "board.h"
 #include "clock_keep.h"   // EST-403: save the epoch before a restart we control
+#include "mesh_link.h"    // S541 round D: the raw copy keeps a DIRECT DM's heard path
 #include "position.h"
 #include "radio_stats.h"
 #include "radio_fault.h"
@@ -69,8 +70,12 @@ int OmSX1262Wrapper::recvRaw(uint8_t* bytes, int sz) {
     // packet heard before a clock sync is not dated 2024.
     const int rssi = (int)lroundf(getLastRSSI());
     const int snr4 = (int)lroundf(getLastSNR() * 4.0f);
+    const uint32_t nowMs = millis();
     om::radio::noteRawPacket(bytes, len, rssi, snr4, om::timeKeeper().now(),
-                             om::timeKeeper().realSinceBoot(), millis());
+                             om::timeKeeper().realSinceBoot(), nowMs);
+    // S541 round D: keep this copy of a DIRECT text message BEFORE MeshCore consumes its path; the
+    // earlier copy is what lets a delivered DM (path already walked to zero) draw its route.
+    om::meshNoteHeardDirectCopy(bytes, len, nowMs);
     // EST-376: the `radio sample` packet line (a no-op unless a sample is running). It reuses the
     // same two numbers and the same first payload byte as the ring above.
     om::rdiag::notePacket(bytes, len, rssi, snr4);

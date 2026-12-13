@@ -120,10 +120,12 @@ def main(argv):
     # clock advance. Only the draw paths sample the animation.
     forbid(mapc, "if (s_selName[0] && !v.callout) s_selName[0] = 0;",
            "build() still clears the selection (a pan off-screen loses the callout)")
+    # S541 round Q renamed the query view to `model` (tap() keeps the drawn frame for its hit test);
+    # the query guarantee is the false argument, not the variable's name.
     press = block(mapc, "om::ui::PressTarget pressTarget(", "bool tap(")
-    need(press, "build(v, false)", "pressTarget() still advances the trace clock")
+    need(press, "build(model, false)", "pressTarget() still advances the trace clock")
     tap = block(mapc, "bool tap(int x, int y)", "void tracesResetAndSeed()")
-    need(tap, "build(v, false)", "tap() still advances the trace clock")
+    need(tap, "build(model, false)", "tap() still advances the trace clock")
     draw = block(mapc, "void draw() {", "void pump(")
     need(draw, "build(v, true)", "the draw path no longer samples its own trace frame")
 

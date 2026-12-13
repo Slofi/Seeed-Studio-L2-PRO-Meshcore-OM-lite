@@ -88,8 +88,10 @@ def main():
         fail("build() copies the trace frame before re-sampling it")
     if "build(v, true)" not in block(map_tab, "void draw() {", "void pump("):
         fail("draw() does not ask build() for a freshly sampled trace")
+    # S541 round Q: the two query callers now name their view `model` (tap() also keeps the drawn
+    # frame as the hit-test target). The guarantee is unchanged: build() is called with false.
     for query in ("om::ui::PressTarget pressTarget(","bool tap(int x, int y)"):
-        if "build(v, false)" not in block(map_tab, query, "\n}\n"):
+        if "build(model, false)" not in block(map_tab, query, "\n}\n"):
             fail(f"{query.strip()} does not keep build() a query (EST-409)")
     sample = block(map_tab, "void traceSampleNow()", "\n}\n")
     if "s_traceQueue.sampleActive(millis(), om::mapProject, &s_traceFrame)" not in sample:
@@ -99,7 +101,7 @@ def main():
 
     # 4. During a drag the replay's own 30 fps frames do not paint over a canvas that no longer
     #    matches the view; the drag's draw() is the frame that shows the trace.
-    pump = block(map_tab, "void pump(bool visible, bool uiDrawOk)", "\n}\n")
+    pump = block(map_tab, "void pump(bool visible, bool uiDrawOk, bool dragging)", "\n}\n")
     if "const bool freshCanvas = om::mapCanvasReady() && !om::mapViewStale();" not in pump:
         fail("pump() does not check that the dragged canvas matches the view")
     if "if (!uiDrawOk || !freshCanvas) return;" not in pump:

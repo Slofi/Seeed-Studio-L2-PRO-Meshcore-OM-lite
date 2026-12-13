@@ -14,6 +14,7 @@
 #include "timekeeper.h"
 #include "ui/age.h"
 #include "ui/map_chrome.h"
+#include "ui/map_follow.h"      // S541 round Q: the redraw decision and the drawn-view tap aim
 #include "ui/press_targets.h"   // EST-390: the pressed rectangle comes from the same hit test
 #include "ui/signature_cache.h" // EST-409: the contact table, copied only when its signature moves
 
@@ -60,6 +61,69 @@ constexpr uint32_t kTraceFrameMs = 33;   // ~30 fps while a trace runs; nothing 
 // runs one loop pass later, after the cached frame is on the glass.
 bool s_openFast = false;
 bool s_refreshPending = false;
+
+// --- S541 round Q: the Map follows the GPS on the move ------------------------------------------
+// The shell's pump() calls selfPump() every visible pass. s_selfRef is our position in the last
+// frame whose VIEW is on the glass (follow mode: the last recentre; no follow: the last repaint of
+// the dot); selfRedrawDue() turns the two into a redraw or nothing. s_lastSelfDrawMs is the rate
+// clock, s_lastGestureMs the finger's hold on the view (a drag sample, a pan or a zoom).
+ui::SelfPx s_selfRef;
+uint32_t s_lastSelfDrawMs = 0;
+uint32_t s_lastGestureMs = 0;
+
+uint32_t nowStamp() {
+  const uint32_t t = millis();
+  return t == 0 ? 1 : t;   // 0 is the rules' "never" sentinel
+}
+
+// Q2: the marker set of the frame that is ON the glass. `valid` is false until this Map entry has
+// pushed a frame; tap() then falls back to the freshly built view. `aim` is the press-time copy:
+// the frame the finger touched, so the look AND the release answer the same pixels even if a
+// follow redraw replaces the frame while the finger is down.
+struct DrawnFrame {
+  bool valid = false;
+  ui::MapMarker markers[ui::kMapMaxMarkers + 1];
+  int markerCount = 0;
+  bool callout = false;
+  bool tabsHidden = false;
+  bool pathPinned = false;
+};
+DrawnFrame s_drawnFrame;
+DrawnFrame s_aimFrame;
+char s_aimNames[ui::kMapMaxMarkers + 1][32];
+bool s_aimValid = false;
+
+const PositionFix& fix();   // defined below; noteDrawn() runs before it in this file
+
+void fillFrame(DrawnFrame& f, const ui::MapView& v) {
+  f.valid = true;
+  f.markerCount = v.markerCount;
+  f.callout = v.callout;
+  f.tabsHidden = v.tabsHidden;
+  f.pathPinned = v.pinned.live;
+  for (int i = 0; i < v.markerCount && i < ui::kMapMaxMarkers + 1; ++i) f.markers[i] = v.markers[i];
+}
+
+// A frame just went to the panel. `traceFrame` = an animation frame (30 fps): it updates what tap()
+// must answer, but it does NOT count as a self redraw. In follow mode it does not move the view
+// either (drawAnimFrame no longer recentres), so it must not reset the movement reference or the
+// 1 s follow rate would never fire; with follow off its marker IS the reference.
+void noteDrawn(const ui::MapView& v, bool traceFrame) {
+  fillFrame(s_drawnFrame, v);
+  if (traceFrame && s_lock) return;
+  const PositionFix& g = fix();
+  s_selfRef = ui::SelfPx();
+  if (g.valid) {
+    int x = 0, y = 0;
+    if (om::mapProject(g.lat, g.lon, x, y)) {
+      s_selfRef.x = x;
+      s_selfRef.y = y;
+      s_selfRef.valid = true;
+      s_selfRef.fixed = g.fixed;
+    }
+  }
+  if (!traceFrame) s_lastSelfDrawMs = nowStamp();
+}
 
 const PositionFix& fix() {
   static const PositionFix none{};
@@ -423,11 +487,15 @@ void build(ui::MapView& v, bool sampleTrace) {
 }
 
 void drawAnimFrame() {
-  const PositionFix& g = fix();
-  if (s_lock && g.valid) om::mapSetView(g.lat, g.lon, om::mapZoom());
+  // S541 round Q: an animation frame NO LONGER recentres. It runs only over a canvas that matches
+  // the current view (pump's freshCanvas gate), so moving the view here would push the old tiles
+  // under a trace projected for a new one and leave the canvas stale for the next frame. The
+  // follow recentre is selfPump()'s job (at most once a second); the trace dot and our own marker
+  // ride the still-current view between those recentres.
   ui::MapView v;
   build(v, true);
   ui::mapScreenAnimate(v);
+  noteDrawn(v, true);
 }
 
 // EST-374: the hide/show slide. The map never moves (the canvas is full height in both states), so
@@ -559,6 +627,7 @@ void setLock(bool on) { s_lock = on; }
 // code a finger uses; there is no second way to move the map.
 void panStep(int dx, int dy) {
   if (dx == 0 && dy == 0) return;
+  s_lastGestureMs = nowStamp();   // Q1: this pan owns the view for 3 s
   clearSelection();
   s_lock = false;
   om::mapPan(dx, dy);   // positive dx moves the view east, positive dy south
@@ -569,6 +638,7 @@ void panStep(int dx, int dy) {
 // path's own two steps (mapZoomBy, close the callout, log, draw).
 void zoomStep(int delta) {
   if (delta == 0) return;
+  s_lastGestureMs = nowStamp();   // Q1: this zoom owns the view for 3 s
   om::mapZoomBy(delta);
   clearSelection();
   Serial.printf("[map] zoom %d\n", om::mapZoom());
@@ -622,6 +692,8 @@ void pinPath(const ui::PathWindowModel& w) {
 void enter() {
   s_openFast = om::mapCanvasReady();
   s_refreshPending = false;
+  s_aimValid = false;      // Q2: a press from before this entry cannot answer a tap on this one
+  s_drawnFrame.valid = false;   // no frame of THIS entry has been pushed yet
 }
 
 // EST-374: the Map is being left. The tucked bar is THIS screen's chrome: every other screen draws
@@ -653,6 +725,7 @@ void draw() {
     const bool opening = s_openFast;
     const uint32_t t0 = micros();
     ui::mapScreenAnimate(v);
+    noteDrawn(v, false);
     s_openFast = false;
     if (opening) {
       Serial.printf("[map] open: cached canvas %lu us%s\n", (unsigned long)(micros() - t0),
@@ -662,9 +735,41 @@ void draw() {
     return;
   }
   ui::mapScreenDraw(v);
+  noteDrawn(v, false);
 }
 
-void pump(bool visible, bool uiDrawOk) {
+// S541 round Q: one pass of the follow rule. Called from pump() while the Map is on the glass and
+// the panel may be drawn into. Returns true when it painted, so pump() can skip this pass's trace
+// frame (one frame per pass; the animation resumes 33 ms later).
+bool selfPump() {
+  const PositionFix& g = fix();
+  ui::SelfPx cur;
+  if (g.valid) {
+    int x = 0, y = 0;
+    if (om::mapProject(g.lat, g.lon, x, y)) {
+      cur.x = x;
+      cur.y = y;
+      cur.valid = true;
+      cur.fixed = g.fixed;
+    }
+  }
+  const ui::SelfRedraw due =
+      ui::selfRedrawDue(s_selfRef, cur, nowStamp(), s_lastSelfDrawMs, s_lastGestureMs, s_lock);
+  if (due == ui::SelfRedraw::None) return false;
+  // Follow: recentre before the frame, exactly as draw() does on a tap. With follow off the view
+  // stays put and only our dot moves over the same tiles.
+  if (due == ui::SelfRedraw::Follow) om::mapSetView(g.lat, g.lon, om::mapZoom());
+  const bool tiles = om::mapViewStale();   // after the recentre: draw() takes the same branch
+  const uint32_t t0 = micros();
+  draw();
+  const uint32_t took = micros() - t0;
+  // Rule 9: duration only; no position, no name. ONE line per self redraw.
+  Serial.printf("[map] self redraw: %lu ms (%s)\n", (unsigned long)(took / 1000),
+                tiles ? "tiles" : "cached");
+  return true;
+}
+
+void pump(bool visible, bool uiDrawOk, bool dragging) {
   if (!visible) {
     // Off the Map: drop any route and stop redrawing. The screen change that is leaving draws the
     // next tab itself; drawing the Map here would paint the wrong screen into it.
@@ -672,16 +777,25 @@ void pump(bool visible, bool uiDrawOk) {
     s_refreshPending = false;   // EST-371: a queued tile refresh belongs to the Map screen
     return;
   }
+  // S541 round Q: a finger that is moving the map owns the view. Stamping every dragging pass means
+  // the 3 s hold runs from the last sample, not from the first.
+  if (dragging) s_lastGestureMs = nowStamp();
   // EST-371: the cached open frame is on the glass. If its tiles no longer match the view (a follow
   // recentre, Show on map, a zoom before the tab changed), decode them now, after the open, not
   // inside the screen change. One pass, once; an unchanged view never gets here.
+  bool drew = false;
   if (s_refreshPending && uiDrawOk) {
     s_refreshPending = false;
     const uint32_t t0 = micros();
     draw();   // full frame: mapRender() + chrome
+    drew = true;
     Serial.printf("[map] refresh: tiles after cached open %lu ms\n",
                   (unsigned long)((micros() - t0) / 1000));
   }
+  // S541 round Q: the map follows the GPS on the move, on its own, with no tap needed.
+  if (uiDrawOk && !drew) drew = selfPump();
+  // A self redraw and a trace frame must never both draw in one pass.
+  if (drew) return;
   if (!s_layers.traces()) return;
 #if defined(OM_ENABLE_MESH)
   traceWatchArrivals();
@@ -722,24 +836,56 @@ void pump(bool visible, bool uiDrawOk) {
   if (took > s_traceWorstUs) s_traceWorstUs = took;
 }
 
-// EST-390: the pressed look goes on the rectangle tap() would use. build() and mapScreenChrome() are
-// the same two calls tap() makes, so the tint can never sit off the element the tap lands on.
+// S541 round Q: the press aims at the frame on the glass. Copying the names into our own buffer
+// makes the press answer independent of the contact cache, which may be rebuilt (a new advert, a
+// contact's new position) while the finger is down.
+void aimAt(const DrawnFrame& f) {
+  s_aimFrame = f;
+  s_aimFrame.valid = true;
+  for (int i = 0; i < s_aimFrame.markerCount && i < ui::kMapMaxMarkers + 1; ++i) {
+    snprintf(s_aimNames[i], sizeof(s_aimNames[i]), "%s",
+             s_aimFrame.markers[i].name ? s_aimFrame.markers[i].name : "");
+    s_aimFrame.markers[i].name = s_aimNames[i];
+  }
+  s_aimValid = true;
+}
+
+// EST-390: the pressed look goes on the rectangle tap() would use. Both now come from the frame the
+// user touched (Q2), not from a model view that may have moved since that frame was pushed.
 om::ui::PressTarget pressTarget(int x, int y) {
-  ui::MapView v;
-  build(v, false);   // EST-409: a query: it must not advance the trace clock or touch the selection
-  const ui::MapChrome c = ui::mapScreenChrome(v);
-  return ui::pressTargetForMap(c, v.markers, v.markerCount, x, y);
+  ui::MapView model;
+  build(model, false);   // EST-409: a query: it must not advance the trace clock
+  if (s_drawnFrame.valid) {
+    aimAt(s_drawnFrame);
+  } else {
+    DrawnFrame first;
+    fillFrame(first, model);   // cold start: this Map entry has not pushed a frame yet
+    aimAt(first);
+  }
+  const ui::MapChrome c = ui::mapChromeFor(ui::l2(), s_aimFrame.callout, s_aimFrame.tabsHidden,
+                                           s_aimFrame.pathPinned);
+  return ui::pressTargetForMap(c, s_aimFrame.markers, s_aimFrame.markerCount, x, y);
 }
 
 bool tap(int x, int y) {
   // The chrome's rectangles and the hit test are one function: no number is repeated here.
-  ui::MapView v;
-  build(v, false);   // EST-409: a query; the actions below draw() their own state changes
-  const ui::MapChrome c = ui::mapScreenChrome(v);
-  const ui::MapHit hit = ui::mapHitAt(c, v.markers, v.markerCount, x, y);
+  ui::MapView model;
+  build(model, false);   // EST-409: a query; the actions below draw() their own state changes
+  // S541 round Q: the glass answers. s_aimFrame was copied on the press edge (pressTarget), so a
+  // follow redraw between press and release cannot move the RPTR dot out from under the finger.
+  const bool aimed = s_aimValid;
+  const ui::MapChrome c =
+      aimed ? ui::mapChromeFor(ui::l2(), s_aimFrame.callout, s_aimFrame.tabsHidden,
+                               s_aimFrame.pathPinned)
+            : ui::mapScreenChrome(model);
+  const ui::MapHit hit =
+      ui::mapTapHitAt(c, aimed ? s_aimFrame.markers : nullptr, aimed ? s_aimFrame.markerCount : 0,
+                      model.markers, model.markerCount, x, y);
+  s_aimValid = false;   // one gesture, one answer
   switch (hit.kind) {
     case ui::MapHitKind::ZoomIn:
     case ui::MapHitKind::ZoomOut: {
+      s_lastGestureMs = nowStamp();   // Q1: a zoom owns the view for 3 s
       om::mapZoomBy(hit.kind == ui::MapHitKind::ZoomIn ? 1 : -1);
       clearSelection();
       Serial.printf("[map] zoom %d\n", om::mapZoom());
@@ -796,7 +942,8 @@ bool tap(int x, int y) {
       return true;
     }
     case ui::MapHitKind::Marker: {
-      const ui::MapMarker& m = v.markers[hit.marker];
+      // The marker set the hit test actually used: the drawn frame's when there is one.
+      const ui::MapMarker& m = aimed ? s_aimFrame.markers[hit.marker] : model.markers[hit.marker];
       if (m.self) {
         toast("Your position");
         return true;

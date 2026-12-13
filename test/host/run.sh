@@ -108,7 +108,8 @@ BIN75D="$(mktemp /tmp/om-lite-s541dmpath.XXXXXX)"
 BIN75S="$(mktemp /tmp/om-lite-s541sound.XXXXXX)"
 BIN75T="$(mktemp /tmp/om-lite-s541trace.XXXXXX)"
 BIN75K="$(mktemp /tmp/om-lite-s541speed.XXXXXX)"
-trap 'rm -f "$BIN" "$BIN2" "$BIN3" "$BIN4" "$BIN5" "$BIN6" "$BIN7" "$BIN8" "$BIN9" "$BIN10" "$BIN11" "$BIN12" "$BIN13" "$BIN14" "$BIN15" "$BIN16" "$BIN17" "$BIN18" "$BIN19" "$BIN20" "$BIN21" "$BIN22" "$BIN23" "$BIN24" "$BIN25" "$BIN26" "$BIN27" "$BIN28" "$BIN29" "$BIN30" "$BIN31" "$BIN32" "$BIN33" "$BIN34" "$BIN35" "$BIN36" "$BIN37" "$BIN38" "$BIN39" "$BIN40" "$BIN41" "$BIN42" "$BIN43" "$BIN44" "$BIN45" "$BIN46" "$BIN47" "$BIN48" "$BIN49" "$BIN50" "$BIN51" "$BIN52" "$BIN53" "$BIN54" "$BIN55" "$BIN56" "$BIN57" "$BIN58" "$BIN59" "$BIN60" "$BIN61" "$BIN62" "$BIN63" "$BIN64" "$BIN65" "$BIN66" "$BIN67" "$BIN68" "$BIN69" "$BIN70" "$BIN71" "$BIN72" "$BIN73" "$BIN74" "$BIN75" "$BIN75R" "$BIN75D" "$BIN75S" "$BIN75T" "$BIN75K"' EXIT
+BIN75Q="$(mktemp /tmp/om-lite-s541follow.XXXXXX)"
+trap 'rm -f "$BIN" "$BIN2" "$BIN3" "$BIN4" "$BIN5" "$BIN6" "$BIN7" "$BIN8" "$BIN9" "$BIN10" "$BIN11" "$BIN12" "$BIN13" "$BIN14" "$BIN15" "$BIN16" "$BIN17" "$BIN18" "$BIN19" "$BIN20" "$BIN21" "$BIN22" "$BIN23" "$BIN24" "$BIN25" "$BIN26" "$BIN27" "$BIN28" "$BIN29" "$BIN30" "$BIN31" "$BIN32" "$BIN33" "$BIN34" "$BIN35" "$BIN36" "$BIN37" "$BIN38" "$BIN39" "$BIN40" "$BIN41" "$BIN42" "$BIN43" "$BIN44" "$BIN45" "$BIN46" "$BIN47" "$BIN48" "$BIN49" "$BIN50" "$BIN51" "$BIN52" "$BIN53" "$BIN54" "$BIN55" "$BIN56" "$BIN57" "$BIN58" "$BIN59" "$BIN60" "$BIN61" "$BIN62" "$BIN63" "$BIN64" "$BIN65" "$BIN66" "$BIN67" "$BIN68" "$BIN69" "$BIN70" "$BIN71" "$BIN72" "$BIN73" "$BIN74" "$BIN75" "$BIN75R" "$BIN75D" "$BIN75S" "$BIN75T" "$BIN75K" "$BIN75Q"' EXIT
 g++ -std=c++17 -Wall -Wextra -Werror -O2 -I ../../src test_layout.cpp -o "$BIN"
 "$BIN"
 # Migration (EST-340): identity bytes, the 16-byte -> 32-byte channel secret mapping, the
@@ -803,3 +804,11 @@ g++ -std=c++17 -Wall -Wextra -Werror -O2 -I ../../src test_s541_trace_hops.cpp \
 g++ -std=c++17 -Wall -Wextra -Werror -O2 -I ../../src test_s541_trace_speed.cpp \
   ../../src/ui/map_trace.cpp -o "$BIN75K"
 "$BIN75K"
+
+# S541 round Q: the Map follows the GPS on the move (3 px, 1 s follow / 500 ms marker, a 3 s gesture
+# hold) and the first tap after moving is not lost (the hit test answers the DRAWN frame, not a model
+# that moved under the finger). Also counts the redraws per minute at walking/driving speed on
+# z13/z15/z17 and scans the device source to prove both helpers are wired.
+g++ -std=c++17 -Wall -Wextra -Werror -O2 -I ../../src test_s541_follow.cpp \
+  ../../src/ui/map_chrome.cpp ../../src/ui/map_follow.cpp -o "$BIN75Q"
+"$BIN75Q"

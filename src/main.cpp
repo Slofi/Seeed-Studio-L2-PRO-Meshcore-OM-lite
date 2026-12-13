@@ -5184,7 +5184,9 @@ void loop() {
 
   // EST-368: the Map's trace pump. Idle when the Map is not on screen or nothing animates; while a
   // route runs it draws at most one frame per kTraceFrameMs, from the canvas map.cpp already has.
-  om::map_tab::pump(g_tab == 2 && !g_settings, uiDrawOk);
+  // S541 round Q: the same pump carries the drag flag, so a pan owns the view and the auto follow
+  // recentre cannot fight the finger.
+  om::map_tab::pump(g_tab == 2 && !g_settings, uiDrawOk, g_tab == 2 && g_drag);
 
   // EST-355: a screen change owns the touch too. Nothing is read while it runs (the frame it is
   // pushing is not the one the finger is looking at), and a finger that is already down when it ends

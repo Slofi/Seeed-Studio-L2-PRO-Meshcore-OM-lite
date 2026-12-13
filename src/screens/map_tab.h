@@ -43,7 +43,9 @@ void enter();
 // transient state and logs the leave so the device log shows the rule.
 void leave();
 void draw();                 // the normal frame (cached on an open, full render otherwise)
-void pump(bool visible, bool uiDrawOk);
+// S541 round Q: `dragging` is the shell's g_drag, so a drag sample stamps the gesture hold that
+// keeps the auto follow recentre from fighting the finger.
+void pump(bool visible, bool uiDrawOk, bool dragging);
 
 // The Map's chrome hit test: true when the tap did something the Map owns. The tab bar, the gear and
 // the radio mark are the shell's and are handled before this call.

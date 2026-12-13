@@ -32,7 +32,7 @@ static int g_fail = 0;
 // cell on. This is the row the real bar must keep clear of the bolt.
 static StatusBarRects worstRects() {
   StatusCellWidths w;
-  w.clock = 5 * kMonoStatusAdvancePx;   // "19:26"
+  w.clock = 8 * kMonoStatusAdvancePx;   // S541: "19:26:07"
   w.pct = 4 * kMonoStatusAdvancePx;     // "100%"
   w.gps = 6 * kMonoStatusAdvancePx;     // "GPS 14"
   StatusCellFlags f;

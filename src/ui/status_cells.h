@@ -2,9 +2,9 @@
 // The top bar's cells and the arithmetic that proves the row fits (EST-337).
 //
 // The bar is now the phone convention Filip asked for:
-//   left:  HH:MM (mono, ink), "--:--" until a real source has set the clock; then, in their place,
-//          the RADIO FAULT mark: a small red mark that appears only when the device knows something
-//          is wrong with ITSELF (see radio_fault.h). A tap on it opens a one-line toast.
+//   left:  HH:MM:SS (mono, ink), "--:--:--" until a real source has set the clock; then, in their
+//          place, the RADIO FAULT mark: a small red mark that appears only when the device knows
+//          something is wrong with ITSELF (see radio_fault.h). A tap on it opens a one-line toast.
 //   right: from the right edge the gear, the battery icon + percent, the GPS cell (one number,
 //          satellites heard, dim while searching, fix colour with a fix, "GPS --" when the module is
 //          silent), then the status icons that appear only when they are on: do-not-disturb, Wi-Fi
@@ -17,7 +17,10 @@
 // There is no shortening order any more: nothing on the row has a short form, so chooseStatusRow()
 // and the node cell are removed rather than left as dead branches. The measured-fit check stays:
 // widgets.cpp measures the real text and asks statusBarRects() for the rectangles it then draws, and
-// test/host repeats the measurement for the worst case (all icons on, 100 %, "GPS 14").
+// test/host repeats the measurement for the worst case (all icons on, 100 %, "GPS 14", "88:88:88").
+//
+// S541: the clock gained seconds, and only the clock cell is repainted when a second ticks. The
+// geometry below is the one source for both the full bar and that single cell.
 //
 // Plain C++ (no Arduino, no LovyanGFX), so test/host compiles it with the system g++.
 #pragma once
@@ -36,7 +39,7 @@ namespace ui {
 constexpr int kMonoStatusAdvancePx = 6;
 
 constexpr int kGpsCellMax = 12;    // "GPS 99" is 6 chars plus room
-constexpr int kClockCellMax = 8;   // "HH:MM" is 5 chars plus room
+constexpr int kClockCellMax = 9;   // "HH:MM:SS" is 8 chars plus the terminator
 
 struct GpsCell {
   bool valid = false;    // a fix: the heard number changes colour, nothing else
@@ -57,7 +60,7 @@ inline void gpsCellText(char* out, size_t cap, const GpsCell& g) {
 
 // Measured widths of the three text cells, in px. Icons have fixed widths from theme.h.
 struct StatusCellWidths {
-  int clock = kStatusClockW;  // "08:53" or "--:--" (always five mono glyphs)
+  int clock = kStatusClockW;  // "08:53:07" or "--:--:--" (always eight mono glyphs)
   int pct = 0;                // "97%" or "--"
   int gps = 0;                // "GPS 14" or "GPS --"
 };
@@ -145,6 +148,15 @@ inline StatusBarRects statusBarRects(const Layout& L, const StatusCellWidths& w,
 // The measured-fit answer on its own, for a caller that only wants to know.
 inline bool statusBarFits(const Layout& L, const StatusCellWidths& w, const StatusCellFlags& f) {
   return statusBarRects(L, w, f).fits;
+}
+
+// S541: may the per-second clock cell be repainted? The bar is at the top-left of every screen, but
+// it is not on the glass when the panel is off, while the screen-change transition owns the light
+// and the frame, or while Settings' confirm sheet is drawn over it (drawAsk() paints a full-screen
+// scrim AFTER drawStatusBar()). The Map's tucked bottom bar (EST-373/374) only hides the TABS:
+// screen_map.cpp always draws the status bar, so the clock cell stays repaintable there.
+constexpr bool statusClockCellShown(bool screenOn, bool screenChange, bool settingsConfirm) {
+  return screenOn && !screenChange && !settingsConfirm;
 }
 
 }  // namespace ui

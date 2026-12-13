@@ -84,6 +84,7 @@
 #include "ui/text_wrap.h"
 #include "ui/toast.h"
 #include "ui/widgets.h"
+#include "ui/status_cells.h"   // S541: kClockCellMax and the clock-cell visibility rule
 #include "screens/map_tab.h"
 #include "screens/nodes_tab.h"
 #include "screens/rptr_tab.h"
@@ -651,15 +652,34 @@ static void buildStatus(om::ui::StatusModel& s) {
   s.wifiConnected = wst.phase == om::wifi::Phase::Connected ||
                     (wst.phase == om::wifi::Phase::Scanning && wst.ssid[0] != 0);
   s.fault = om::radioFaultState().reason();
-  // Data honesty: show HH:MM only after a real source (GPS today) has set the clock since boot.
+  // Data honesty: show HH:MM:SS only after a real source (GPS today) has set the clock since boot.
   // Before that the time is only the floor (max saved, build time), which is not a real time.
-  static char clockText[8];
+  static char clockText[om::ui::kClockCellMax];
   if (om::timeKeeper().realSinceBoot()) {
-    om::formatClock(om::timeKeeper().now(), clockText, sizeof(clockText));
+    om::formatClockSeconds(om::timeKeeper().now(), clockText, sizeof(clockText));
     s.clock = clockText;
   } else {
-    s.clock = "--:--";
+    s.clock = "--:--:--";
   }
+}
+
+// S541: the once-a-second clock tick. It composes ONLY the status bar's clock cell (drawStatusClockCell
+// uses the same statusBarRects() rectangle drawStatusBar() does) and pushes that frame; the rest of
+// the frame is the picture already there. Nothing is drawn while the panel is off, while a screen
+// change owns the light/frame, or while Settings' confirm scrim covers the bar; the next full redraw
+// brings the current clock anyway, so a missed tick is not a missed time.
+static void repaintStatusClockCell() {
+  if (!om::omFrameBegin()) {
+    om::omFrameEnd();
+    return;
+  }
+  lgfx::LovyanGFX* d = om::om_display();
+  if (d != nullptr) {
+    om::ui::StatusModel s;
+    buildStatus(s);
+    om::ui::drawStatusClockCell(d, om::ui::l2(), s);
+  }
+  om::omFrameEnd();
 }
 
 // The fault mark's toast. It no longer draws on top of the panel: omFrameEnd() draws the active
@@ -4844,19 +4864,22 @@ void loop() {
                   g_gps.sats, g_gps.bestSnr, g_gps.maxHeard, g_gps.valid ? 1 : 0);
   }
 
-  // Repaint once a minute so the status bar's HH:MM is live. Before a real source the text stays
-  // "--:--", so a floor that merely advances never causes a redraw.
+  // The status bar's clock has seconds (S541). Repaint ONLY the clock cell when its text changes;
+  // the rest of the screen does not depend on the clock, so the minute and hour rolls use the same
+  // cell repaint instead of a whole-screen redraw. Before a real source the text stays "--:--:--",
+  // so a floor that merely advances never causes a draw.
   {
-    static char shownClock[8] = "";
-    char clockText[8];
+    static char shownClock[om::ui::kClockCellMax] = "";
+    char clockText[om::ui::kClockCellMax];
     if (om::timeKeeper().realSinceBoot()) {
-      om::formatClock(om::timeKeeper().now(), clockText, sizeof(clockText));
+      om::formatClockSeconds(om::timeKeeper().now(), clockText, sizeof(clockText));
     } else {
-      snprintf(clockText, sizeof(clockText), "--:--");
+      snprintf(clockText, sizeof(clockText), "--:--:--");
     }
     if (strcmp(shownClock, clockText) != 0) {
       snprintf(shownClock, sizeof(shownClock), "%s", clockText);
-      if (g_screenOn) redrawCurrentScreen();
+      if (om::ui::statusClockCellShown(g_screenOn, g_change.active(), g_settings && g_ask.open))
+        repaintStatusClockCell();
     }
   }
 

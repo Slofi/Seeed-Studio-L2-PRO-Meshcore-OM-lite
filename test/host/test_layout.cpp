@@ -192,7 +192,7 @@ int main() {
   // --- the radio fault mark: one gap after the clock, the same rect draws and hit-tests -------
   const Rect f = L.radioFault();
   CHECK(f.w == kStatusIconFault && f.h == kStatusIconFault);
-  CHECK(f.x == kStatusPadX + kStatusClockW + kStatusGap);   // 6 + 30 + 6 = 42
+  CHECK(f.x == kStatusPadX + kStatusClockW + kStatusGap);   // 6 + 48 + 6 = 60
   CHECK(f.right() == kStatusPadX + kStatusClockW + kStatusGap + kStatusIconFault);
   CHECK(f.y >= 0 && f.bottom() <= 22);
   CHECK(f.contains(f.x, f.y));

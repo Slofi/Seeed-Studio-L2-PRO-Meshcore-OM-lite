@@ -19,6 +19,15 @@ static int g_fail = 0;
     }                                                                      \
   } while (0)
 
+// S541: the seconds formatter's checks print got/want, so an armed run proves the value it read.
+static void checkClockText(const char* got, const char* want, int line) {
+  if (strcmp(got, want) != 0) {
+    printf("FAIL %s:%d  got \"%s\", want \"%s\"\n", __FILE__, line, got, want);
+    ++g_fail;
+  }
+}
+#define CHECK_CLOCK(got, want) checkClockText(got, want, __LINE__)
+
 // --- NMEA helper: body is the chars between '$' and '*', checksum is computed here --------------
 static std::string nmea(const std::string& body) {
   unsigned sum = 0;
@@ -158,6 +167,16 @@ static void testClockFormat() {
   CHECK(formatClock(makeUtcEpoch(2026, 10, 25, 1, 0, 0), out, sizeof(out)));
   CHECK(strcmp(out, "02:00") == 0);
   CHECK(!formatClock(0, out, 3));   // no room for "HH:MM"
+
+  // S541: the status bar's form with seconds.
+  char sec[9];
+  CHECK(formatClockSeconds(makeUtcEpoch(2026, 11, 10, 14, 0, 7), sec, sizeof(sec)));
+  CHECK_CLOCK(sec, "15:00:07");
+  CHECK(formatClockSeconds(makeUtcEpoch(2026, 7, 10, 12, 0, 0), sec, sizeof(sec)));
+  CHECK_CLOCK(sec, "14:00:00");
+  CHECK(formatClockSeconds(makeUtcEpoch(2026, 11, 10, 22, 59, 59), sec, sizeof(sec)));
+  CHECK_CLOCK(sec, "23:59:59");
+  CHECK(!formatClockSeconds(makeUtcEpoch(2026, 11, 10, 14, 0, 0), sec, 8));   // terminator too
 }
 
 static void testFloor() {

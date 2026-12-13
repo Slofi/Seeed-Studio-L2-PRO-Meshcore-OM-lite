@@ -177,11 +177,11 @@ constexpr int16_t kChangeLumaStep = 15;
 constexpr uint32_t kChangeGateMs = 40;
 
 // The new top bar (EST-337): time on the left, then from the right edge the gear, battery, GPS and
-// the status icons that appear only when they are on. The clock is always five mono glyphs ("08:53"
-// or "--:--"), so its width is fixed by the mono advance (6 px) and the fault mark's slot does not
-// move when the time arrives. Icons are the vector masks from tools/mkicons.py; the Wi-Fi and
-// Bluetooth slots are reserved here and drawn only when those settings exist (later tickets).
-constexpr int16_t kStatusClockW    = 30;  // 5 glyphs x 6 px, MonoStatus
+// the status icons that appear only when they are on. S541: the clock is always eight mono glyphs
+// ("08:53:07" or "--:--:--"), so its width is fixed by the mono advance (6 px) and the fault mark's
+// slot does not move when the time arrives. Icons are the vector masks from tools/mkicons.py; the
+// Wi-Fi and Bluetooth slots are reserved here and drawn only when those settings exist.
+constexpr int16_t kStatusClockW    = 48;  // 8 glyphs x 6 px, MonoStatus ("HH:MM:SS")
 constexpr int16_t kStatusIconBtW   = 9;   // the rune mask is 9 x 13
 constexpr int16_t kStatusIconBtH   = 13;
 constexpr int16_t kStatusIconWifi  = 11;

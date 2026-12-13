@@ -117,6 +117,34 @@ static void testCliLines() {
   CHECK_TEXT(line, "region default <null>");
   cliTime(line, sizeof(line), 1762790400u);
   CHECK_TEXT(line, "time 1762790400");
+  // S541: the clock line is stamped at SEND, not at the press. Two "sends" 15 s apart must carry
+  // two different epochs, and the recorded epoch is the one in the line (g_rptrClockSent's source).
+  uint32_t sent = 0;
+  CHECK(cliTimeAtSend(line, sizeof(line), true, 1762790400u, sent) > 0);
+  CHECK_TEXT(line, "time 1762790400");
+  CHECK(sent == 1762790400u);
+  CHECK(cliTimeAtSend(line, sizeof(line), true, 1762790415u, sent) > 0);
+  CHECK_TEXT(line, "time 1762790415");
+  CHECK(sent == 1762790415u);
+  // EST-413 guard at the send edge: a clock that is not real is never written, and nothing is
+  // recorded as sent.
+  sent = 123u;
+  CHECK(cliTimeAtSend(line, sizeof(line), false, 1762790400u, sent) == 0);
+  CHECK_TEXT(line, "");
+  CHECK(sent == 0u);
+  sent = 7u;
+  CHECK(cliTimeAtSend(line, sizeof(line), true, kClockRealSince - 1u, sent) == 0);
+  CHECK_TEXT(line, "");
+  CHECK(sent == 0u);
+  // The cut-off itself IS a real clock.
+  CHECK(cliTimeAtSend(line, sizeof(line), true, kClockRealSince, sent) > 0);
+  CHECK(sent == kClockRealSince);
+  // No room: refused, the buffer is left empty and no epoch is claimed.
+  char tiny[8];
+  sent = 5u;
+  CHECK(cliTimeAtSend(tiny, sizeof(tiny), true, 1762790400u, sent) == 0);
+  CHECK_TEXT(tiny, "");
+  CHECK(sent == 0u);
   CHECK_TEXT(kCliRegionSave, "region save");
   CHECK_TEXT(kCliRegionList, "region");
   CHECK_TEXT(kCliRegionHomeRead, "region home");

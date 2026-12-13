@@ -262,6 +262,16 @@ bool formatClock(uint32_t epochUtc, char* out, size_t cap) {
   return true;
 }
 
+bool formatClockSeconds(uint32_t epochUtc, char* out, size_t cap) {
+  if (!out || cap < 9) return false;   // "HH:MM:SS" plus the terminator
+  ensureLjubljanaTz();
+  const time_t t = (time_t)epochUtc;
+  struct tm tmv;
+  if (localtime_r(&t, &tmv) == nullptr) return false;
+  snprintf(out, cap, "%02d:%02d:%02d", tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
+  return true;
+}
+
 bool localCivil(uint32_t epochUtc, int& year, int& month, int& day, int& hour, int& minute,
                 int* weekday) {
   ensureLjubljanaTz();

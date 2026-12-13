@@ -543,6 +543,11 @@ int cliRegionRemove(char* out, size_t cap, const char* name);   // "region remov
 int cliRegionHomeNone(char* out, size_t cap);                    // "region home *"
 int cliRegionDefaultNone(char* out, size_t cap);                 // "region default <null>"
 int cliTime(char* out, size_t cap, uint32_t epoch);              // "time 1762790400"
+// S541: build the clock line at the moment it is handed to the radio, not at the press. The queued
+// line carries only a marker; `nowEpoch` is read when the line leaves the outbox (so the sent value
+// and g_rptrClockSent are the same epoch) and `sentEpoch` receives it. Returns 0 and changes nothing
+// when the clock is not real (the EST-413 guard) or the room is too small.
+int cliTimeAtSend(char* out, size_t cap, bool ourReal, uint32_t nowEpoch, uint32_t& sentEpoch);
 constexpr const char* kCliRegionSave = "region save";
 constexpr const char* kCliRegionList = "region";
 constexpr const char* kCliRegionHomeRead = "region home";

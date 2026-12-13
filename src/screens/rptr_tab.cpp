@@ -123,7 +123,9 @@ static uint32_t g_rptrStatusSerial = 0;
 static uint32_t g_rptrScanSerialSeen = 0;
 
 // --- one line in flight, the rest in a small queue, so commands never collide
-enum : uint8_t { kRptrOutRead = 0, kRptrOutWrite = 1, kRptrOutCmd = 2 };
+enum : uint8_t { kRptrOutRead = 0, kRptrOutWrite = 1, kRptrOutCmd = 2, kRptrOutClock = 3 };
+// S541: the marker queued by "Set clock"; its `time <epoch>` is built only when the outbox sends it.
+constexpr const char* kRptrClockMarker = "time";
 struct RptrOutLine {
   char line[80] = "";
   uint8_t kind = kRptrOutRead;
@@ -447,7 +449,8 @@ static void rptrApplyNow() {
 }
 
 // The same path for an action that writes without a setting page (remove a region, set the clock).
-static void rptrApplyLines(char lines[][80], int n) {
+static void rptrApplyLines(char lines[][80], int n, uint8_t kind = kRptrOutWrite,
+                           bool logNow = true) {
   if (n <= 0) return;
   g_rptrApplyPending = true;
   g_rptrApplyPage = g_rptrPage;
@@ -457,25 +460,29 @@ static void rptrApplyLines(char lines[][80], int n) {
   g_rptrResultPending = true;
   snprintf(g_rptrResult, sizeof(g_rptrResult), "Applying...");
   for (int i = 0; i < n; ++i) {
-    rptrQueue(lines[i], kRptrOutWrite);
-    rptrLog(">", lines[i]);
+    rptrQueue(lines[i], kind);
+    // S541: the clock's marker has no epoch yet; its console line is written when it is sent.
+    if (logNow) rptrLog(">", lines[i]);
   }
 }
 
 static void rptrSetClockNow() {
-  char line[32];
-  const uint32_t our = om::timeKeeper().now();
   // EST-413: never send the floor as the repeater's clock. The button's guard already refuses a
-  // not-real clock, but the confirm retry reaches this write path directly, so it checks too.
-  if (!om::timeKeeper().realSinceBoot() || om::rptr::cliTime(line, sizeof(line), our) == 0) {
+  // not-real clock, but the confirm retry reaches this write path directly, so it checks too. This
+  // is only the press-time check; the epoch itself is stamped when the outbox sends the line, and
+  // the same check runs there (in case the clock stopped being real while the line was queued).
+  if (!om::timeKeeper().realSinceBoot()) {
     snprintf(g_rptrResult, sizeof(g_rptrResult), "Our clock is not usable");
     g_rptrResultOk = false;
     return;
   }
+  // S541: no epoch at the press. The queue carries a marker; rptrPumpOutbox() builds
+  // `time <epoch>` from the clock at the moment the line is handed to the radio and sets
+  // g_rptrClockSent to that same epoch.
   char lines[1][80];
-  snprintf(lines[0], sizeof(lines[0]), "%s", line);
-  g_rptrClockSent = our;   // EST-364: if the answer is OK, this is the repeater's new clock
-  rptrApplyLines(lines, 1);
+  snprintf(lines[0], sizeof(lines[0]), "%s", kRptrClockMarker);
+  g_rptrClockSent = 0;
+  rptrApplyLines(lines, 1, kRptrOutClock, false);
   rptrQueue(om::rptr::kCliClockRead, kRptrOutRead);
 }
 
@@ -646,7 +653,8 @@ static void rptrTakeReply(const om::RptrReply& rep) {
       }
       g_rptrResultPending = false;
       g_rptrDirty = true;
-    } else if (kind == kRptrOutWrite && g_rptrApplyPending && g_rptrApplyWritesLeft > 0) {
+    } else if ((kind == kRptrOutWrite || kind == kRptrOutClock) && g_rptrApplyPending &&
+               g_rptrApplyWritesLeft > 0) {
       --g_rptrApplyWritesLeft;
       if (!om::rptr::answerOk(rep.text)) {
         g_rptrApplyErr = true;
@@ -846,7 +854,8 @@ static void rptrTakeReply(const om::RptrReply& rep) {
 // One line on the air at a time. A write's silence is an error, not a hang.
 static void rptrPumpOutbox() {
   if (g_rptrInFlightKind != 0xFF && (int32_t)(millis() - g_rptrInFlightDeadlineMs) >= 0) {
-    if (g_rptrInFlightKind == kRptrOutWrite && g_rptrApplyPending && g_rptrApplyWritesLeft > 0) {
+    if ((g_rptrInFlightKind == kRptrOutWrite || g_rptrInFlightKind == kRptrOutClock) &&
+        g_rptrApplyPending && g_rptrApplyWritesLeft > 0) {
       --g_rptrApplyWritesLeft;
       g_rptrApplyErr = true;
       snprintf(g_rptrApplyErrText, sizeof(g_rptrApplyErrText), "No answer from the repeater");
@@ -892,15 +901,46 @@ static void rptrPumpOutbox() {
     return;
   }
   const RptrOutLine& o = g_rptrOut[g_rptrOutHead++];
-  snprintf(g_rptrInFlight, sizeof(g_rptrInFlight), "%s", o.line);
+  char sendLine[80];
+  snprintf(sendLine, sizeof(sendLine), "%s", o.line);
+  if (o.kind == kRptrOutClock) {
+    // S541: the marker becomes `time <epoch>` HERE, when the line is handed to the radio. The epoch
+    // and g_rptrClockSent are therefore the same value, and a press just before a minute roll sends
+    // the new minute. EST-413's guard runs again: a clock that stopped being real while the line
+    // waited in the queue is not sent at all.
+    char built[32];
+    uint32_t sentEpoch = 0;
+    if (om::rptr::cliTimeAtSend(built, sizeof(built), om::timeKeeper().realSinceBoot(),
+                                om::timeKeeper().now(), sentEpoch) == 0) {
+      Serial.println("[rptr] clock not sent: our clock is not usable");
+      g_rptrInFlightKind = 0xFF;
+      g_rptrInFlight[0] = 0;
+      g_rptrClockSent = 0;
+      if (g_rptrApplyPending && g_rptrApplyWritesLeft > 0) {
+        --g_rptrApplyWritesLeft;
+        g_rptrApplyErr = true;
+        snprintf(g_rptrApplyErrText, sizeof(g_rptrApplyErrText), "Our clock is not usable");
+        rptrCheckApplyDone();
+      }
+      g_rptrDirty = true;
+      return;
+    }
+    snprintf(sendLine, sizeof(sendLine), "%s", built);
+    g_rptrClockSent = sentEpoch;   // EST-364: an OK answer is this epoch, the one really sent
+    rptrLog(">", sendLine);        // the console shows the value that went out
+  }
+  snprintf(g_rptrInFlight, sizeof(g_rptrInFlight), "%s", sendLine);
   g_rptrInFlightKind = o.kind;
   g_rptrInFlightMs = millis();
   // EST-364: a `get lat` opens a new position pair, so a pair left over from the last read is gone.
-  if (strcmp(o.line, "get lat") == 0) g_rptrCoord.reset();
-  if (!om::rptrCliSend(o.line, 0)) {
-    Serial.printf("[rptr] not sent (no login): %s\n", o.line);
+  if (strcmp(sendLine, "get lat") == 0) g_rptrCoord.reset();
+  if (!om::rptrCliSend(sendLine, 0)) {
+    Serial.printf("[rptr] not sent (no login): %s\n", sendLine);
     g_rptrInFlightKind = 0xFF;
-    if (o.kind == kRptrOutWrite && g_rptrApplyPending && g_rptrApplyWritesLeft > 0) {
+    // The clock line was never sent, so there is no epoch an OK could confirm.
+    if (o.kind == kRptrOutClock) g_rptrClockSent = 0;
+    if ((o.kind == kRptrOutWrite || o.kind == kRptrOutClock) && g_rptrApplyPending &&
+        g_rptrApplyWritesLeft > 0) {
       --g_rptrApplyWritesLeft;
       g_rptrApplyErr = true;
       snprintf(g_rptrApplyErrText, sizeof(g_rptrApplyErrText), "Not logged in, nothing sent");
@@ -908,7 +948,7 @@ static void rptrPumpOutbox() {
     }
     for (int i = 0; i < om::rptr::kAdvertNowRows; ++i) {
       if (!g_rptrAdvertPending[i]) continue;
-      if (strcmp(o.line, om::rptr::advertNowCommand((uint8_t)i)) != 0) continue;
+      if (strcmp(sendLine, om::rptr::advertNowCommand((uint8_t)i)) != 0) continue;
       g_rptrAdvertPending[i] = false;
       snprintf(g_rptrResult, sizeof(g_rptrResult), "Not logged in, nothing sent");
       g_rptrResultOk = false;

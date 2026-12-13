@@ -1,9 +1,9 @@
 // Host test for the new top bar (EST-337) and the Nodes header.
 //
-// Bar: time on the left (mono, ink, five glyphs always), then from the right edge the gear, the
-// battery (percent + icon), the GPS cell and the status icons that appear only when they are on
-// (DND, Wi-Fi, Bluetooth). Every adjacent pair is exactly one kStatusGap; the fault mark follows the
-// clock. The worst case (all icons on, "100%", "GPS 14") must fit at 320 px.
+// Bar: time on the left (mono, ink, eight glyphs always: S541 added seconds), then from the right
+// edge the gear, the battery (percent + icon), the GPS cell and the status icons that appear only
+// when they are on (DND, Wi-Fi, Bluetooth). Every adjacent pair is exactly one kStatusGap; the fault
+// mark follows the clock. The worst case (all icons on, "100%", "GPS 14") must fit at 320 px.
 #include <stdio.h>
 #include <string.h>
 
@@ -23,6 +23,21 @@ static int g_fail = 0;
     }                                                                      \
   } while (0)
 
+// S541: the clock-cell arithmetic and its visibility rule print got/want, so an armed run shows the
+// value the code produced, not just the failed expression.
+static void expectInt(const char* what, int got, int want, int line) {
+  if (got != want) {
+    printf("FAIL %s:%d  %s: got %d, want %d\n", __FILE__, line, what, got, want);
+    ++g_fail;
+  }
+}
+static void expectBool(const char* what, bool got, bool want, int line) {
+  if (got != want) {
+    printf("FAIL %s:%d  %s: got %d, want %d\n", __FILE__, line, what, (int)got, (int)want);
+    ++g_fail;
+  }
+}
+
 // The mono face advances 6 px per glyph; the tests use the same arithmetic widgets.cpp measures.
 static int w(const char* s) {
   int n = 0;
@@ -34,7 +49,7 @@ static int w(const char* s) {
 
 static StatusCellWidths worstWidths() {
   StatusCellWidths ww;
-  ww.clock = w("08:53");
+  ww.clock = w("08:53:00");
   ww.pct = w("100%");
   ww.gps = w("GPS 14");
   return ww;
@@ -51,10 +66,14 @@ static void testAllOff() {
   const StatusCellFlags f;
   const StatusBarRects r = statusBarRects(L, ww, f);
 
-  // LEFT: the clock, in the left padding, five glyphs wide.
+  // LEFT: the clock, in the left padding, eight glyphs wide (S541: seconds).
+  expectInt("clock cell width", r.time.w, kStatusClockW, __LINE__);
+  expectInt("clock + :SS", r.time.w - 5 * kMonoStatusAdvancePx, 3 * kMonoStatusAdvancePx,
+            __LINE__);
   CHECK(r.time.x == kStatusPadX);
-  CHECK(r.time.w == kStatusClockW);
   CHECK(r.time.right() == kStatusPadX + kStatusClockW);
+  CHECK(r.time.w == 8 * kMonoStatusAdvancePx);
+  CHECK(r.time.right() + kStatusGap <= r.rightStart);
   checkVertical(r.time, L);
 
   // No fault, no optional icons: empty rectangles, nothing is drawn and nothing can be tapped.
@@ -149,11 +168,11 @@ static void testFit() {
   StatusCellFlags all;
   all.fault = all.dnd = all.wifi = all.bt = true;
   // The worst case the ticket names: all icons on, 100 %, "GPS 14" (36 px) and the fault mark.
-  CHECK(statusBarFits(L, ww, all));
+  expectBool("all-on worst row fits", statusBarFits(L, ww, all), true, __LINE__);
 
   // A screen too narrow to hold the two groups is reported, not drawn into the left one.
   const Layout narrow = layoutFor(200, 240);
-  CHECK(!statusBarFits(narrow, ww, all));
+  expectBool("200 px row fits", statusBarFits(narrow, ww, all), false, __LINE__);
 
   // The Tanmatsu arrangement (800 px) has plenty of room and the same arithmetic.
   const Layout tan = layoutFor(800, 480);
@@ -166,7 +185,7 @@ static void testFit() {
 static void testSilentClockAndGps() {
   const Layout& L = l2();
   StatusCellWidths ww;
-  ww.clock = w("--:--");
+  ww.clock = w("--:--:--");
   ww.pct = w("--");
   ww.gps = w("GPS --");
   CHECK(ww.clock == kStatusClockW);   // the fault slot never moves when the time arrives
@@ -176,6 +195,19 @@ static void testSilentClockAndGps() {
   CHECK(r.time.w == kStatusClockW);
   CHECK(r.fault.x == r.time.right() + kStatusGap);
   CHECK(r.fits);
+  CHECK(r.fault.right() + kStatusGap <= r.rightStart);
+}
+
+// S541: the clock cell is repainted on its own only while the bar is really on the glass.
+static void testClockCellShown() {
+  expectBool("ordinary tick", statusClockCellShown(true, false, false), true, __LINE__);
+  expectBool("panel off", statusClockCellShown(false, false, false), false, __LINE__);
+  expectBool("screen change", statusClockCellShown(true, true, false), false, __LINE__);
+  expectBool("settings confirm", statusClockCellShown(true, false, true), false, __LINE__);
+  expectBool("all three", statusClockCellShown(false, true, true), false, __LINE__);
+  expectBool("off + confirm", statusClockCellShown(false, false, true), false, __LINE__);
+  expectBool("off + change", statusClockCellShown(false, true, false), false, __LINE__);
+  expectBool("on + change + confirm", statusClockCellShown(true, true, true), false, __LINE__);
 }
 
 static void headerIs(int nodes, int lastHour, bool known, const char* want) {
@@ -212,6 +244,7 @@ int main() {
   testOneOptionalAtATime();
   testFit();
   testSilentClockAndGps();
+  testClockCellShown();
   testNodesHeader();
   if (g_fail) {
     printf("%d status-bar check(s) FAILED\n", g_fail);

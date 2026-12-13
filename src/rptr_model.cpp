@@ -909,6 +909,22 @@ int cliTime(char* out, size_t cap, uint32_t epoch) {
   return n > 0 && (size_t)n < cap ? n : 0;
 }
 
+int cliTimeAtSend(char* out, size_t cap, bool ourReal, uint32_t nowEpoch, uint32_t& sentEpoch) {
+  sentEpoch = 0;
+  if (out == nullptr || cap == 0) return 0;
+  out[0] = 0;
+  // EST-413, kept at the send edge too: a clock that was real at the press but is not now must not
+  // reach the repeater (the floor and the 2024 MeshCore restart clock are not times).
+  if (!ourReal || nowEpoch < kClockRealSince) return 0;
+  const int n = cliTime(out, cap, nowEpoch);
+  if (n == 0) {
+    out[0] = 0;
+    return 0;
+  }
+  sentEpoch = nowEpoch;
+  return n;
+}
+
 // ----------------------------------------------------------------------------------- reply parsing
 bool regionHomeReplyParse(const char* text, char* name, size_t cap) {
   if (name == nullptr || cap == 0) return false;

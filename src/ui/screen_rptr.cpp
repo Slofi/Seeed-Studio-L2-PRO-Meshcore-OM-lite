@@ -406,7 +406,7 @@ void RptrView::reset() {
   accentCol = 255;
   // StatusModel's own defaults, so a reset view is identical to a fresh RptrView() before buildStatus.
   status.batteryPct = -1;
-  status.clock = "--:--";
+  status.clock = "--:--:--";
   // EST-365: the bar's active tab is this screen's; the badge itself is filled by the shell.
   tabs.active = Tab::Rptr;
 }

@@ -77,12 +77,13 @@ int main() {
     const size_t draw = d.find("blendLine(", fn);
     CHECK(clip != std::string::npos && draw != std::string::npos && clip < draw);
   }
-  // The advert answer is matched before the Apply branch.
+  // The advert answer is matched before the Apply branch (S541 round E: the clock line shares the
+  // write branch, so the anchor is the clock alternative that opens it).
   {
     const std::string r = readFile("../../src/screens/rptr_tab.cpp");
     const size_t fn = r.find("static void rptrTakeReply(");
     const size_t adv = r.find("if (advIdx >= 0) {", fn);
-    const size_t apply = r.find("kind == kRptrOutWrite && g_rptrApplyPending && g_rptrApplyWritesLeft > 0", fn);
+    const size_t apply = r.find("kind == kRptrOutClock) && g_rptrApplyPending &&", fn);
     CHECK(fn != std::string::npos && adv != std::string::npos && apply != std::string::npos);
     CHECK(adv < apply);
   }

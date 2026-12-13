@@ -26,7 +26,7 @@ struct StatusModel {
   int gpsHeard = 0;         // satellites HEARD right now (GSV with a C/N0 value, all constellations)
   bool gpsTalked = false;   // the module has sent at least one NMEA sentence
   int batteryPct = -1;      // -1 = unknown
-  const char* clock = "--:--";
+  const char* clock = "--:--:--";   // S541: "HH:MM:SS" once a real source has set the clock
   bool dnd = false;         // the existing do-not-disturb setting, a moon in the bar
   bool bt = false;          // EST-356: the Bluetooth switch is on (icon present)
   bool btConnected = false; // ...and a phone is connected: the icon is ink, otherwise dim
@@ -51,6 +51,11 @@ struct RowModel {
 
 // Status bar and tab bar.
 void drawStatusBar(lgfx::LovyanGFX* d, const Layout& L, const StatusModel& m);
+// S541: repaint ONLY the clock cell, for the once-a-second tick. The rectangle is the same one
+// drawStatusBar() gets from statusBarRects(); the cell is filled with the bar's background (keeping
+// the bar's 1 px bottom line) and the new text drawn, nothing else. The caller must know the bar is
+// really on the glass (statusClockCellShown) and must open the frame as every screen does.
+void drawStatusClockCell(lgfx::LovyanGFX* d, const Layout& L, const StatusModel& m);
 void drawTabBar(lgfx::LovyanGFX* d, const Layout& L, const TabBarModel& m);
 // EST-374: the same bar `dy` rows lower, for the Map's tucked-bar slide. The frame clips whatever
 // falls past the screen floor, so no part of the bar is drawn somewhere the panel cannot show.

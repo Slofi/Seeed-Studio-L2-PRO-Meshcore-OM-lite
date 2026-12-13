@@ -386,7 +386,7 @@ void drawStatusBar(lgfx::LovyanGFX* d, const Layout& L, const StatusModel& m) {
   if (m.batteryPct < 0) snprintf(pct, sizeof(pct), "--");
   else snprintf(pct, sizeof(pct), "%d%%", m.batteryPct);
 
-  const char* clock = (m.clock && m.clock[0]) ? m.clock : "--:--";
+  const char* clock = (m.clock && m.clock[0]) ? m.clock : "--:--:--";
   StatusCellWidths widths;
   widths.clock = textWidth(d, FontRole::MonoStatus, clock);
   widths.pct = textWidth(d, FontRole::MonoStatus, pct);
@@ -419,6 +419,30 @@ void drawStatusBar(lgfx::LovyanGFX* d, const Layout& L, const StatusModel& m) {
   }
   // EST-356: present while the switch is on, dim while advertising, ink once the phone is connected.
   if (flags.bt) drawIcon(d, kIconBluetooth, rects.bt.x, rects.bt.y, m.btConnected ? kInk : kDim, kBar);
+}
+
+// S541: the once-a-second clock tick. This is drawStatusBar()'s left cell and nothing else: the same
+// statusBarRects() time rectangle, the bar's background up to (not including) the 1 px bottom line,
+// then the text at the same centre. No other cell is measured or drawn, so a second costs one fill
+// and one short glyph run. The whole text (minute AND hour too) may change; the rest of the screen
+// does not depend on the clock, so the minute/hour rolls use this same cell repaint.
+void drawStatusClockCell(lgfx::LovyanGFX* d, const Layout& L, const StatusModel& m) {
+  if (d == nullptr) return;
+  const char* clock = (m.clock && m.clock[0]) ? m.clock : "--:--:--";
+  StatusCellWidths widths;
+  widths.clock = textWidth(d, FontRole::MonoStatus, clock);
+  StatusCellFlags flags;
+  flags.fault = (m.fault != RadioFault::None);
+  flags.dnd = m.dnd;
+  flags.bt = m.bt;
+  flags.wifi = m.wifi;
+  StatusBarRects rects = statusBarRects(L, widths, flags);
+  // Both known forms are eight glyphs; the floor guarantees that a shorter form left by a future
+  // caller cannot leave old glyphs behind.
+  if (rects.time.w < kStatusClockW) rects.time.w = kStatusClockW;
+  const Rect& r = L.status;
+  d->fillRect(rects.time.x, r.y, rects.time.w, (int16_t)(r.h - 1), kBar);
+  drawTextLeft(d, FontRole::MonoStatus, kInk, kBar, rects.time.x, r.y + r.h / 2, clock);
 }
 
 // One line on a 304 px plate. EST-400: it used to be the only text path in the UI that neither

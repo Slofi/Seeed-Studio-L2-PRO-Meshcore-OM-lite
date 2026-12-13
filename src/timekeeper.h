@@ -163,8 +163,11 @@ bool parseBuildTimestamp(const char* date, const char* time, uint32_t& epochUtc)
 
 // --- local time ----------------------------------------------------------------------------------
 // Europe/Ljubljana, exactly the POSIX TZ string CET-1CEST,M3.5.0,M10.5.0/3. `out` becomes "HH:MM",
-// 24-hour. The first call installs TZ for the process; later calls are cheap.
+// 24-hour. The first call installs TZ for the process; later calls are cheap. Used where a clock is
+// read as a whole (Settings > Time); the status bar uses formatClockSeconds.
 bool formatClock(uint32_t epochUtc, char* out, size_t cap);
+// The same local clock with seconds: "HH:MM:SS" (cap >= 9). S541: the status bar's live clock.
+bool formatClockSeconds(uint32_t epochUtc, char* out, size_t cap);
 
 // The local civil fields of an epoch (the same Europe/Ljubljana TZ as formatClock). weekday is
 // 0 = Sunday. The one timestamp formatter (ui/age.h) and the status bar must agree on which day a

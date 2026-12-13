@@ -52,6 +52,7 @@
 #include "wifi_link.h"
 #include "fonts.h"
 #include "ui/age.h"
+#include "ui/boot_splash.h"     // S541 R: the animated boot splash
 #include "ui/channel_scope.h"   // S509: the per-channel Region / scope model
 #include "ui/compose_text.h"
 #include "ui/dm_delivery.h"
@@ -3645,11 +3646,37 @@ static bool appNodesVisible() { return g_tab == 0 && !g_settings; }
 static bool appOpenDm(const char* name) { return chatOpenDmFor(name); }
 static void appShowTab(int tab) { showTab(tab); }
 
+// S541 R: hold the splash after setup(). The end rule lives in splash_logic.h (>= 1800 ms AND a
+// trace arrived after that mark, <= 3000 ms, a tap ends it at once). Here the USB reader keeps
+// running, so tools/cmd.py's command 1.5 s after the port opens is answered during the hold, and the
+// Wake button and a Grove key also end it.
+static void splashHold() {
+  // Review (Claude): an independent hard cap on the boot path. The end rule is time-based already
+  // (kMaxShownMs), but a device that cannot finish booting is the worst failure there is.
+  const uint32_t holdStart = millis();
+  for (;;) {
+    if (om::ui::splash::done() || (uint32_t)(millis() - holdStart) > 4000) break;
+    om::ui::splash::tick();
+    om::otaPoll();
+    om::otaCommandPoll();
+    uint16_t x = 0;
+    uint16_t y = 0;
+    bool end = om::omTouchLive(x, y);
+    bool pressed = false;
+    if (om::wakePressed(pressed) && pressed) end = true;
+    const uint32_t now = millis();
+    om::cardkb::step(now);
+    if (om::cardkb::found() && om::cardkb::poll(now) > 0) end = true;
+    if (end || om::ui::splash::done()) break;
+    delay(5);
+  }
+  om::ui::splash::finish();
+}
+
 void setup() {
   Serial.begin(115200);
   Serial.setDebugOutput(true);
-  const uint32_t t0 = millis();
-  while (!Serial && millis() - t0 < 4000) delay(10);
+  const uint32_t tReset = millis();
   Serial.println();
   Serial.println("======================================");
   Serial.println(" OM Lite - L2 Pro P2");
@@ -3672,7 +3699,16 @@ void setup() {
   g_chargeBolt.begin(om::usbPdReady());
   om::useAppFont(om::om_display());   // the app font is the default everywhere
   om::omFrameInit();
+  // S541 R: the FIRST SPLASH FRAME, as soon as the panel is up and the frame buffer exists. The old
+  // 4 s host wait used to sit above this point, so the panel was blank (or kept the previous boot's
+  // frame) for the whole wait. It now runs here and feeds splashTick(), so the wait is animated.
+  om::ui::splash::begin(millis());
+  while (!Serial && (uint32_t)(millis() - tReset) < 4000) {
+    om::ui::splash::tick();
+    delay(10);
+  }
   om::radio::begin(millis());   // EST-365: the noise window and the loop histogram start clean
+  om::ui::splash::tick();
   // The toast is a frame overlay, not a second push: omFrameEnd() draws it last on every redraw
   // (EST-344). Register it once, before any screen can be drawn.
   om::omFrameSetOverlay(&drawFrameOverlays);   // EST-390: press, then toast on top
@@ -3699,6 +3735,7 @@ void setup() {
     om::rptr_tab::begin(rptrHost);
   }
   om::ui::loadFonts();                // anti-aliased VLW tables, needed before the first Nodes draw
+  om::ui::splash::tick();
   // EST-357: the one-time PSRAM move, and the boot number the Bluetooth guard is built from.
   allocUiBuffers();
   // EST-411: the Nodes tab module gets its shell services and the two PSRAM buffers it fills, once,
@@ -3714,6 +3751,7 @@ void setup() {
     om::nodes_tab::begin(nodesHost, g_nodes, g_nodesShown, g_contactScratch);
   }
   om::printMemLine("boot (before Wi-Fi, before BLE)");
+  om::ui::splash::tick();
 
   om::crashCheckpoint("[om] prefs + clock");
   g_prefs.begin("omlite", false);
@@ -3753,6 +3791,7 @@ void setup() {
   Serial.printf("[map] layers traces=%d names=%d hidden=%d\n", om::map_tab::tracesOn() ? 1 : 0,
                 om::map_tab::namesOn() ? 1 : 0, om::map_tab::tabsHidden() ? 1 : 0);
   loadEmojiRecent();
+  om::ui::splash::tick();
   // EST-412: the Grove keyboard switch. DEFAULT OFF and a missing key means OFF (cardkb_logic.h's
   // enabledFromNvs), so an upgrade from an image without this key powers nothing and opens no bus.
   // EST-421: a saved ON powers the rail and opens the start window (cardkb::begin() returns at once);
@@ -3783,6 +3822,7 @@ void setup() {
   // until the switch is on (or a saved "on" is applied by the first loop pass).
   om::wifiBegin();
   om::printMemLine("boot (Wi-Fi stack off)");
+  om::ui::splash::tick();
   Serial.printf("[prefs] sound=%d vol=%u sndver=%u boot=%u msg=%u dm=%u men=%u sent=%u err=%u "
                 "new=%u batt=%u dnd=%d tsnd=%d tone=%u emoji_rec=%u\n",
                 om::sounds::masterOn(), om::sounds::volume(), om::sounds::prefsVersion(), om::sounds::choice(SoundEvent::Boot), om::sounds::choice(SoundEvent::Message), om::sounds::choice(SoundEvent::Dm), om::sounds::choice(SoundEvent::Mention),
@@ -3803,6 +3843,7 @@ void setup() {
   om::RadioInfo ri;
   const bool radioOk = om::radioBegin(ri);
   Serial.printf("[radio] %s status=%d\n", radioOk ? "ok" : "FAILED", ri.status);
+  om::ui::splash::tick();
 
 #if defined(OM_ENABLE_MESH)
   om::crashCheckpoint("[om] mesh begin");
@@ -3833,6 +3874,7 @@ void setup() {
   om::gpsBegin();
   g_battMv = om::batteryMilliVolts();
   Serial.printf("[batt] %u mV\n", g_battMv);
+  om::ui::splash::tick();
 
   const bool present = om::sdPresent();
   Serial.printf("[sd] present: %s\n", present ? "yes" : "no");
@@ -3855,6 +3897,7 @@ void setup() {
       om::mapBegin();
     }
   }
+  om::ui::splash::tick();
 #if defined(OM_ENABLE_MESH)
   // EST-348: the chat history begins after the card is mounted (meshLinkBegin ran earlier, before
   // the SD pins were powered) and restores the newest messages into the RAM rings. No packets are
@@ -3866,6 +3909,9 @@ void setup() {
   // EST-377: the battery log's switch, loaded after Preferences is open (a missing key is ON and is
   // not written). The card itself is only touched from the loop, below.
   om::plog::begin(mapLayerPrefRead, mapLayerPrefWrite, nullptr);
+  // S541 R: the splash has been animating through setup; it now gets its full time (or ends at
+  // once on a tap/key), then the normal first screen draws exactly as before.
+  splashHold();
   om::nodes_tab::draw();
   // EST-355: the first screen is on the glass now, so its brightness is known before the first
   // change is asked for.

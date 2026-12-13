@@ -1098,7 +1098,7 @@ void usbCommandExecute(char* text, char* reply, size_t cap) {
       snprintf(reply, cap,
                "[cmd] ok play event=%s sound=%d name=\"%s\" ms=%d queued=1 played=%lu dropped=%lu",
                om::sound::eventKey(ev), id, om::sound::soundName((uint8_t)id),
-               om::sound::soundMs((uint8_t)id), (unsigned long)om::audioPlayedCount(),
+               om::sound::playedMs((uint8_t)id), (unsigned long)om::audioPlayedCount(),
                (unsigned long)om::audioDroppedCount());
       return;
     }

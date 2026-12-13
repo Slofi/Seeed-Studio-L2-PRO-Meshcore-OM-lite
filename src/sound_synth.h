@@ -85,6 +85,14 @@ const char* shapeName(Shape shape);
 // The voice in the picker and in INDEX.md ("bell", "soft", "organ", ...). The name starts with it.
 const char* soundVoice(uint8_t id);
 int soundMs(uint8_t id);
+// S541: what PLAYS, not the design: melodies (Duo/Trio/Multi) at melodyTempo(), and every sound
+// starts after leadInMs() of silence. soundMs()/soundNote() stay the designed values.
+int playedMs(uint8_t id);
+int playedNoteStartMs(uint8_t id, int index);   // -1 for a bad id or index
+// The player renders THIS: the played phrase (tempo + lead-in), same rules as renderSound.
+int renderPlayed(uint8_t id, int16_t* out, int cap, RenderInfo* info);
+int leadInMs();
+float melodyTempo();
 int soundNoteCount(uint8_t id);
 bool soundNote(uint8_t id, int index, NoteInfo* out);
 

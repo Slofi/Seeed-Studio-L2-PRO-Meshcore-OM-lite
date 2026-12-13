@@ -21,6 +21,8 @@ constexpr int kTailFadeMs = 3;          // final ramp to exactly zero (no click 
 constexpr float kLowpassHz = 6500.0f;   // gentle: the top partials are still there, the edge is gone
 constexpr float kAliasMaxHz = 7200.0f;  // skip a partial above this (Nyquist is 8 kHz)
 constexpr int kMaxNotes = 8;            // the longest phrase is six notes (low battery)
+constexpr float kMelodyTempo = 1.7f;    // S541: Duo/Trio/Multi play 1.7x slower (Filip's pick)
+constexpr int kLeadInMs = 60;           // S541: silence before every sound (Filip: "they start too early")
 
 enum class Voice : uint8_t { Bell = 0, Marimba, Pluck, Chime, Soft, Beep, Organ, Kalimba, Count };
 
@@ -391,6 +393,25 @@ int rescaleTo(int16_t* out, int n, int peak, int target) {
   return measured;
 }
 
+// S541 (Filip, 2026-12-13): the melodies sounded "squished"; he listened to 1.0 / 1.4 / 1.7 on
+// TestBox and picked 1.7 "for now". Only the melodies (Duo, Trio, Multi) are slowed: every note's
+// start and length and the phrase length, so the notes keep their shape and only the pace changes.
+// The single beeps and the battery alert keep their timing.
+// And "they start too early, like there would need to be a short silence before the sound starts":
+// every sound begins with kLeadInMs of silence (all notes shifted later, the phrase that much longer).
+Recipe playedRecipe(uint8_t id) {
+  const LibrarySound& snd = soundFor(id);
+  Recipe r = snd.recipe;
+  const bool melody = snd.shape == Shape::Duo || snd.shape == Shape::Trio || snd.shape == Shape::Multi;
+  const float tempo = melody ? kMelodyTempo : 1.0f;
+  for (int i = 0; i < (int)r.count; ++i) {
+    r.notes[i].atMs = (uint16_t)(lroundf((float)snd.recipe.notes[i].atMs * tempo) + kLeadInMs);
+    r.notes[i].durMs = (uint16_t)lroundf((float)snd.recipe.notes[i].durMs * tempo);
+  }
+  r.ms = (uint16_t)(lroundf((float)snd.recipe.ms * tempo) + kLeadInMs);
+  return r;
+}
+
 }  // namespace
 
 int soundCount() { return kSoundTotal; }
@@ -431,6 +452,17 @@ const char* soundVoice(uint8_t id) { return validSound(id) ? soundFor(id).voice 
 
 int soundMs(uint8_t id) { return validSound(id) ? (int)soundFor(id).recipe.ms : 0; }
 
+int playedMs(uint8_t id) { return validSound(id) ? (int)playedRecipe(id).ms : 0; }
+
+int playedNoteStartMs(uint8_t id, int index) {
+  if (!validSound(id) || index < 0) return -1;
+  const Recipe r = playedRecipe(id);
+  return index < (int)r.count ? (int)r.notes[index].atMs : -1;
+}
+
+int leadInMs() { return kLeadInMs; }
+float melodyTempo() { return kMelodyTempo; }
+
 int soundNoteCount(uint8_t id) {
   return validSound(id) ? (int)soundFor(id).recipe.count : 0;
 }
@@ -445,9 +477,9 @@ bool soundNote(uint8_t id, int index, NoteInfo* out) {
   return true;
 }
 
-int renderSound(uint8_t id, int16_t* out, int cap, RenderInfo* info) {
-  if (out == nullptr || cap <= 0 || !validSound(id)) return 0;
-  const Recipe& r = soundFor(id).recipe;
+namespace {
+// One render for both: the designed phrase (renderSound) and the played one (renderPlayed).
+int renderRecipe(const Recipe& r, int16_t* out, int cap, RenderInfo* info) {
   const int total = samplesForMs((int)r.ms);
   if (total <= 0 || total > kMaxSamples) return 0;
 
@@ -475,6 +507,17 @@ int renderSound(uint8_t id, int16_t* out, int cap, RenderInfo* info) {
     measured->peak = rescaleTo(out, n, measured->peak, target);
   }
   return n;
+}
+}  // namespace
+
+int renderSound(uint8_t id, int16_t* out, int cap, RenderInfo* info) {
+  if (out == nullptr || cap <= 0 || !validSound(id)) return 0;
+  return renderRecipe(soundFor(id).recipe, out, cap, info);
+}
+
+int renderPlayed(uint8_t id, int16_t* out, int cap, RenderInfo* info) {
+  if (out == nullptr || cap <= 0 || !validSound(id)) return 0;
+  return renderRecipe(playedRecipe(id), out, cap, info);
 }
 
 const char* eventKey(Event ev) { return defFor(ev).key; }

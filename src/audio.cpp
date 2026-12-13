@@ -161,7 +161,7 @@ void audioTask(void*) {
     if (!sound::validSound(req.sound)) continue;
     sound::RenderInfo info{};
     const uint32_t renderStart = micros();
-    const int n = sound::renderSound(req.sound, s_buf, s_bufSamples, &info);
+    const int n = sound::renderPlayed(req.sound, s_buf, s_bufSamples, &info);
     const uint32_t renderUs = micros() - renderStart;
     if (n <= 0) {
       Serial.printf("[sound] render failed event=%s sound=%u\n", sound::eventKey(ev),
@@ -185,7 +185,7 @@ void audioTask(void*) {
     Serial.printf("[sound] play event=%s sound=%u name=\"%s\" ms=%d samples=%d peak=%d render_us=%lu\n",
                   sound::eventKey(ev), (unsigned)req.sound,
                   sound::soundName(req.sound) ? sound::soundName(req.sound) : "?",
-                  sound::soundMs(req.sound), info.samples, info.peak,
+                  sound::playedMs(req.sound), info.samples, info.peak,
                   (unsigned long)renderUs);
   }
 }

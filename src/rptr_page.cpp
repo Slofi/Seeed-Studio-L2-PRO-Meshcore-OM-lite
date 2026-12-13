@@ -574,6 +574,13 @@ int buildScreen(const ScreenIn& in, ScreenOut* out) {
         restart.act = Act::Restart;
         restart.danger = true;
       }
+      // S541 (Filip): "there needs to be a way to send out a RPTR ADV, local and flood", then, on
+      // the glass: "Move those two buttons out of there [the Advertising page], to the main RPTR
+      // menu, under the 'Restart RPTR' button". Admin-only, like every row on this page.
+      if (in.loggedIn) {
+        addRow(out, "Advert now", advertNowWord(0), Act::AdvertNow, false, 0);
+        addRow(out, "Advert now", advertNowWord(1), Act::AdvertNow, false, 1);
+      }
       // Power users only: the raw CLI log and the free line live at the very bottom.
       addRow(out, "Console", "raw command log", Act::Open, false, (uint8_t)Page::Console);
       return out->count;
@@ -836,12 +843,6 @@ int buildScreen(const ScreenIn& in, ScreenOut* out) {
       copyText(out->title, sizeof(out->title), "Advertising");
       const Draft* d = in.draft;
       char v[24];
-      // S541 (Filip): "there needs to be a way to send out a RPTR ADV, local and flood." Two action
-      // rows above the interval steppers, admin-only like every other row on this page.
-      if (in.loggedIn) {
-        addRow(out, "Advert now", advertNowWord(0), Act::AdvertNow, false, 0);
-        addRow(out, "Advert now", advertNowWord(1), Act::AdvertNow, false, 1);
-      }
       snprintf(v, sizeof(v), "%u min", d ? (unsigned)d->v.advertLocal : 0);
       addRow(out, "Local advert", v, Act::Step, false, 0);
       out->rows[out->count - 1].stepKeys = true;

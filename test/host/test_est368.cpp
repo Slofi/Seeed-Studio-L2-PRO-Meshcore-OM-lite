@@ -426,13 +426,13 @@ static void testLateAnswerKeepsDraft() {
   in.draft = &d;
   ScreenOut out;
   const int n = buildScreen(in, &out);
-  // S541: the two "Advert now" action rows are above the interval steppers now, so the steppers
-  // are rows 2 and 3.
-  CHECK(n == 4);
+  // S541: the "Advert now" rows moved to the repeater's main page (Filip), so the Advertising page
+  // is its two interval steppers again.
+  CHECK(n == 2);
   CHECK(out.hasApply);
-  CHECK(out.rows[2].value && strcmp(out.rows[2].value, "30 min") == 0);
-  CHECK(out.rows[2].changed);
-  CHECK(!out.rows[3].changed);
+  CHECK(out.rows[0].value && strcmp(out.rows[0].value, "30 min") == 0);
+  CHECK(out.rows[0].changed);
+  CHECK(!out.rows[1].changed);
 
   // The same rule on the radio's steppers: the first step is not undone by `get radio`.
   Facts rf;

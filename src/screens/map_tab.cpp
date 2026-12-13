@@ -269,18 +269,21 @@ void traceSeedFromRing() {}
 bool pathHopLookup(void*, const uint8_t* hash, uint8_t len, ui::PathHopContact* out) {
   if (hash == nullptr || out == nullptr || len < 1 || len > 3) return false;
 #if defined(OM_ENABLE_MESH)
-  contactsEnsure();
-  const MeshContact* list = s_contacts.rows();
-  const int n = s_contacts.count();
-  for (int i = 0; i < n; ++i) {
-    if (list[i].type != 2 || !list[i].has_key) continue;
-    if (memcmp(list[i].pub_key, hash, len) != 0) continue;
-    out->name = list[i].name;
-    out->hasPos = list[i].has_pos;
-    out->latE6 = list[i].lat_e6;
-    out->lonE6 = list[i].lon_e6;
-    return true;
-  }
+  // S541 (Filip: only the sender ring, no path): ALL contacts through the facade, not the Map's
+  // 32-row marker snapshot (s_contacts), which left every repeater past row 32 "unknown". The name
+  // must outlive this call (the window keeps the pointer), so it is copied into a small ring.
+  static char s_names[ui::kPathMaxHops][32];
+  static int s_nameNext = 0;
+  MeshContact c{};
+  if (!om::meshRepeaterByHash(hash, len, &c)) return false;
+  char* slot = s_names[s_nameNext];
+  s_nameNext = (s_nameNext + 1) % ui::kPathMaxHops;
+  snprintf(slot, sizeof(s_names[0]), "%s", c.name);
+  out->name = slot;
+  out->hasPos = c.has_pos;
+  out->latE6 = c.lat_e6;
+  out->lonE6 = c.lon_e6;
+  return true;
 #else
   (void)len;
 #endif

@@ -137,13 +137,15 @@ static void testBeforeAndAfterLogin() {
   CHECK(!s.hasApply);
   static const char* const kOrder[] = {"Name", "Position", "Radio", "TX power", "Regions",
                                        "Neighbours", "Advertising", "Repeat", "More",
-                                       "Restart repeater", "Console"};
-  CHECK(s.count == 11);
+                                       "Restart repeater", "Advert now", "Advert now",
+                                       "Console"};   // S541: the two Advert now rows under Restart
+  CHECK(s.count == 13);
   for (int i = 0; i < s.count && i < (int)(sizeof(kOrder) / sizeof(kOrder[0])); ++i) {
     CHECK_TEXT(s.rows[i].label, kOrder[i]);
   }
   CHECK(s.rows[9].act == Act::Restart && s.rows[9].danger);
-  CHECK(s.rows[10].act == Act::Open && s.rows[10].index == (uint8_t)Page::Console);
+  CHECK(s.rows[10].act == Act::AdvertNow && s.rows[11].act == Act::AdvertNow);
+  CHECK(s.rows[12].act == Act::Open && s.rows[12].index == (uint8_t)Page::Console);
   CHECK_TEXT(s.rows[0].value, "Argus mobile RPTR");
   CHECK_TEXT(s.rows[3].value, "14 dBm");
   CHECK(s.rows[7].value[0] != 0);   // "on"
@@ -552,28 +554,42 @@ static void testLayout() {
   CHECK(om::ui::rptrModalHitAt(m, m.box.right() + 5, m.box.y + 5) == om::ui::RptrModalHit::Outside);
 }
 
-// --- S541: the Advertising page and its two Advert now rows -------------------------------------
+// --- S541: the two Advert now rows, on the repeater's MAIN page under "Restart repeater" ----------
+// (Filip on the glass: "Move those two buttons out of there, to the main RPTR menu, under the
+// 'Restart RPTR' button".)
 static void testAdvertNow() {
   Facts facts;
   Draft draft;
   RegionList regions;
   ScreenIn in;
-  in.page = Page::Advertising;
+  in.page = Page::Repeater;
   in.loggedIn = true;
   in.facts = &facts;
   in.draft = &draft;
   in.regions = &regions;
   ScreenOut s;
-  CHECK(buildScreen(in, &s) == 4);   // two action rows, then the two interval steppers
-  CHECK_TEXT(s.rows[0].label, "Advert now");
-  CHECK(s.rows[0].act == Act::AdvertNow && s.rows[0].index == 0);
-  CHECK_TEXT(s.rows[0].value, "local");
-  CHECK_TEXT(s.rows[1].label, "Advert now");
-  CHECK(s.rows[1].act == Act::AdvertNow && s.rows[1].index == 1);
-  CHECK_TEXT(s.rows[1].value, "flood");
-  CHECK_TEXT(s.rows[2].label, "Local advert");
-  CHECK_TEXT(s.rows[3].label, "Flood advert");
-  CHECK(tappable(s.rows[0].act) && tappable(s.rows[1].act));
+  const int n = buildScreen(in, &s);
+  int restart = -1;
+  for (int i = 0; i < n; ++i) {
+    if (s.rows[i].act == Act::Restart) restart = i;
+  }
+  CHECK(restart >= 0 && restart + 2 < n);
+  CHECK_TEXT(s.rows[restart + 1].label, "Advert now");
+  CHECK(s.rows[restart + 1].act == Act::AdvertNow && s.rows[restart + 1].index == 0);
+  CHECK_TEXT(s.rows[restart + 1].value, "local");
+  CHECK_TEXT(s.rows[restart + 2].label, "Advert now");
+  CHECK(s.rows[restart + 2].act == Act::AdvertNow && s.rows[restart + 2].index == 1);
+  CHECK_TEXT(s.rows[restart + 2].value, "flood");
+  CHECK(tappable(s.rows[restart + 1].act) && tappable(s.rows[restart + 2].act));
+  int advRows = 0;
+  for (int i = 0; i < n; ++i) advRows += s.rows[i].act == Act::AdvertNow ? 1 : 0;
+  CHECK(advRows == 2);
+  // ... and no longer on the Advertising page: its two interval steppers only.
+  in.page = Page::Advertising;
+  CHECK(buildScreen(in, &s) == 2);
+  CHECK_TEXT(s.rows[0].label, "Local advert");
+  CHECK_TEXT(s.rows[1].label, "Flood advert");
+  in.page = Page::Repeater;
 
   // The command text per index is the repeater's own pair.
   CHECK_TEXT(advertNowCommand(0), "advert.zerohop");

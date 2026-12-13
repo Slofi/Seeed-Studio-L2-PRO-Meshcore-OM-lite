@@ -86,6 +86,35 @@ int main() {
     CHECK(fn != std::string::npos && adv != std::string::npos && apply != std::string::npos);
     CHECK(adv < apply);
   }
+  // Filip on the glass: "I only saw a 'circled' sender on the map, no path". The hop lookup must
+  // search ALL contacts (meshRepeaterByHash), never the Map's 32-row marker snapshot.
+  {
+    const std::string m = readFile("../../src/screens/map_tab.cpp");
+    const size_t fn = m.find("bool pathHopLookup(");
+    const size_t end = m.find("\n}\n", fn);
+    CHECK(fn != std::string::npos && end != std::string::npos);
+    const std::string body = m.substr(fn, end - fn);
+    CHECK(body.find("meshRepeaterByHash(") != std::string::npos);
+    CHECK(body.find("s_contacts.") == std::string::npos);   // a use, not the comment naming it
+    const std::string h = readFile("../../src/mesh_link.h");
+    CHECK(h.find("bool meshRepeaterByHash(") != std::string::npos);
+  }
+  // "make the path thicker and different colour than traces"
+  {
+    const std::string t = readFile("../../src/ui/theme.h");
+    const size_t pc = t.find("kPinnedPath     = rgb565(0x");
+    const size_t tc = t.find("kTraceTail = rgb565(0x");
+    CHECK(pc != std::string::npos && tc != std::string::npos);
+    if (pc != std::string::npos && tc != std::string::npos) {
+      CHECK(t.substr(pc + 27, 6) != t.substr(tc + 22, 6));
+    }
+    const std::string d = readFile("../../src/ui/screen_map.cpp");
+    const size_t w = d.find("constexpr int kPinnedPathLineW = ");
+    CHECK(w != std::string::npos && atoi(d.c_str() + w + 33) >= 5);
+    const size_t fn = d.find("void drawPinnedPathLines(");
+    CHECK(d.find("kPinnedPath, 255", fn) != std::string::npos);
+    CHECK(d.substr(fn, 1200).find(", kAcc, 255") == std::string::npos);
+  }
   if (g_fail) {
     printf("s541 review: %d failure(s)\n", g_fail);
     return 1;

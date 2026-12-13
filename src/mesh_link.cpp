@@ -2223,6 +2223,20 @@ const char* meshPathHopName(const uint8_t* hash, uint8_t len, char* buf, size_t 
   return buf;
 }
 
+bool meshRepeaterByHash(const uint8_t* hash, uint8_t len, MeshContact* out) {
+  if (hash == nullptr || out == nullptr || len < 1 || len > MAX_HASH_SIZE) return false;
+  const int total = the_mesh.getTotalContactSlots();
+  for (int idx = MAX_ANON_CONTACTS; idx < total; ++idx) {
+    ContactInfo ci;
+    if (!the_mesh.getContactByIdx((uint32_t)idx, ci) || !validContact(ci)) continue;
+    if (ci.type != ADV_TYPE_REPEATER) continue;
+    if (memcmp(ci.id.pub_key, hash, len) != 0) continue;
+    fillContact(ci, *out);
+    return true;
+  }
+  return false;
+}
+
 uint32_t meshContactSignature() {
   uint32_t h = 2166136261u;
   const int total = the_mesh.getTotalContactSlots();

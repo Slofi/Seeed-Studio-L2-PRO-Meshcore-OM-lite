@@ -33,8 +33,8 @@ namespace {
 // S541 round B: the pinned path's drawing numbers. The line is the ticket's 3 px, the hop dot is a
 // little larger than a contact marker so the route reads over the topo, and the sender's ring is not
 // filled (it marks the near end of the packet, not a relay). The X's arms are 4 px.
-constexpr int kPinnedPathLineW = 3;
-constexpr int16_t kPinnedHopDotR = 3;
+constexpr int kPinnedPathLineW = 5;   // S541: thicker (was 3), plus a 1 px dark edge each side
+constexpr int16_t kPinnedHopDotR = 4;   // S541: a bigger dot for the thicker line
 constexpr int16_t kPinnedSenderRingR = 5;
 constexpr int16_t kPinnedCloseArm = 4;
 
@@ -265,7 +265,13 @@ void drawPinnedPathLines(lgfx::LovyanGFX* d, const MapPinnedPath& p) {
                          fw + kPinnedClipMargin, fh + kPinnedClipMargin)) {
       continue;
     }
-    blendLine(d, (int)x0, (int)y0, (int)x1, (int)y1, kAcc, 255, kPinnedPathLineW);
+    // blendLine widens the line on ONE side, along the minor axis. The dark edge is 2 px wider and
+    // starts 1 px earlier on that axis, so the cyan sits centred inside it with 1 px of edge each side.
+    const bool horiz = (x1 > x0 ? x1 - x0 : x0 - x1) >= (y1 > y0 ? y1 - y0 : y0 - y1);
+    const int ex = horiz ? 0 : -1, ey = horiz ? -1 : 0;
+    blendLine(d, (int)x0 + ex, (int)y0 + ey, (int)x1 + ex, (int)y1 + ey, kPinnedPathEdge, 255,
+              kPinnedPathLineW + 2);
+    blendLine(d, (int)x0, (int)y0, (int)x1, (int)y1, kPinnedPath, 255, kPinnedPathLineW);
   }
 }
 
@@ -285,12 +291,13 @@ void drawPinnedPathMarks(lgfx::LovyanGFX* d, const MapPinnedPath& p) {
       continue;
     }
     if (kind == PathPointKind::Sender) {
-      d->drawCircle(q.x, q.y, kPinnedSenderRingR, kAcc);
-      d->drawCircle(q.x, q.y, (int16_t)(kPinnedSenderRingR - 1), kAcc);
+      d->drawCircle(q.x, q.y, (int16_t)(kPinnedSenderRingR + 1), kPinnedPathEdge);
+      d->drawCircle(q.x, q.y, kPinnedSenderRingR, kPinnedPath);
+      d->drawCircle(q.x, q.y, (int16_t)(kPinnedSenderRingR - 1), kPinnedPath);
       continue;
     }
-    d->fillCircle(q.x, q.y, kPinnedHopDotR, kAcc);
-    d->drawCircle(q.x, q.y, kPinnedHopDotR, kScreen);
+    d->fillCircle(q.x, q.y, kPinnedHopDotR, kPinnedPath);
+    d->drawCircle(q.x, q.y, kPinnedHopDotR, kPinnedPathEdge);
     if (q.name[0] == 0) continue;
     setRole(d, FontRole::MonoMeta);
     const int w = measureText(d, FontRole::MonoMeta, q.name, (int)strlen(q.name));

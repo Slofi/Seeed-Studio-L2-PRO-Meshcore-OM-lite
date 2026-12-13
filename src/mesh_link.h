@@ -242,6 +242,10 @@ bool meshContactByName(const char* name, MeshContact* out);
 // Name one packet-path hash: the repeater whose public key starts with these bytes, copied into buf.
 // "" when no known repeater matches (MeshCore's path hash is the first 1..3 bytes of the pub_key).
 const char* meshPathHopName(const uint8_t* hash, uint8_t len, char* buf, size_t cap);
+// S541 (Filip on the glass: "I only saw a 'circled' sender on the map, no path"): the repeater whose
+// public key starts with `hash`, searched in ALL contacts like meshPathHopName (the Map's marker
+// snapshot holds only 32 of up to 64, so hops beyond it read as "unknown"). False when none.
+bool meshRepeaterByHash(const uint8_t* hash, uint8_t len, MeshContact* out);
 // The path to reach a contact as text: "direct", "--" when unknown, or the named/hex hops joined by
 // " > ". Decoded through mesh_path.h (hash size and hop count from the encoded byte), never from a
 // raw out_path_len. False when there is no such contact.

@@ -100,6 +100,11 @@ constexpr uint16_t kTraceLine = rgb565(0xc026d3);   // the route, dashes and the
 constexpr uint16_t kTraceTail = rgb565(0xc026d3);   // the tail behind the dot
 constexpr uint16_t kTraceDot  = rgb565(0xc026d3);   // the dot itself
 constexpr uint16_t kTraceDotOutline = rgb565(0x14101a);  // the dot's 1 px dark ring
+// S541 (Filip: "make the path thicker and different colour than traces"): the pinned message path is
+// bright cyan with a dark edge, distinct from the purple traces, the gold accent, the green repeater
+// and blue client dots.
+constexpr uint16_t kPinnedPath     = rgb565(0x00e5ff);
+constexpr uint16_t kPinnedPathEdge = rgb565(0x0b1418);
 constexpr uint16_t kTraceRing = rgb565(0xc026d3);   // the direct arrival's expanding ring
 constexpr int16_t kTraceRouteW = 2;       // the dashed route, 2 px
 constexpr int16_t kTraceTailW = 2;        // the fading tail, 2 px

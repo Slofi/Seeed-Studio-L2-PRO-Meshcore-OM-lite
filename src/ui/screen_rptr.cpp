@@ -268,7 +268,7 @@ void drawSheet(lgfx::LovyanGFX* d, const RptrView& v) {
       if (defs[c].kind == KeyKind::Send) {
         snprintf(defs[c].label, sizeof(defs[c].label), "%s", v.okLabel);
       }
-      drawKeyCap(d, g.keys[r][c], defs[c], v.shift);
+      drawKeyCap(d, g.keys[r][c], defs[c], v.shift, v.caps);
     }
   }
   if (v.accentCp != 0 && v.accentRow < 4 && v.accentCol < 10) {

@@ -465,7 +465,7 @@ void drawSheet(lgfx::LovyanGFX* d, const ChatView& v, const ChatLayout& g) {
     for (int r = 0; r < 4; ++r) {
       KeyDef defs[10];
       const int n = keyRow(v.nums, r, defs);
-      for (int c = 0; c < n && c < g.keyCount[r]; ++c) drawKeyCap(d, g.keys[r][c], defs[c], v.shift);
+      for (int c = 0; c < n && c < g.keyCount[r]; ++c) drawKeyCap(d, g.keys[r][c], defs[c], v.shift, v.caps);
     }
     // Above the keys, after them: the held key's preview bubble (EST-346).
     drawAccentBubble(d, g, v);

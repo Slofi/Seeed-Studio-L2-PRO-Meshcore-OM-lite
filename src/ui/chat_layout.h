@@ -12,6 +12,7 @@
 #include "ui/badge_font.h"   // EST-382: the unread count's one number rule (badgeText)
 #include "ui/emoji_picker.h"
 #include "ui/emoji_recent.h"
+#include "ui/shift_state.h"
 
 namespace om {
 namespace ui {
@@ -35,7 +36,9 @@ enum class KeyPage : uint8_t { Letters = 0, Numbers, Emoji };
 
 struct KeyboardState {
   bool open = false;
-  bool shift = false;
+  // S541: the one shift rule (ui/shift_state.h), not a bool: a single tap is one-shot, a double tap
+  // inside 400 ms locks, and a typed character spends Once. The implicit bool is "upper".
+  ShiftState shift;
   KeyPage page = KeyPage::Letters;
 
   // Every door into the sheet (the compose field, REPLY, COPY, MENTION) calls this, never a bare
@@ -43,19 +46,22 @@ struct KeyboardState {
   void openSheet() {
     open = true;
     page = KeyPage::Letters;
-    shift = false;
+    shift.reset();
   }
-  void close() { open = false; }   // the draft is the caller's and is kept as it was
-  void toggleShift() { shift = !shift; }
+  void close() {
+    shift.reset();                 // S541: closing resets shift, as opening and the page switch do
+    open = false;                  // the draft is the caller's and is kept as it was
+  }
+  void toggleShift(uint32_t nowMs) { shift.tap(nowMs); }
   // The 123 / abc key: numbers <-> letters. Shift is page state, so it goes off with the page.
   void toggleNumbers() {
     page = (page == KeyPage::Numbers) ? KeyPage::Letters : KeyPage::Numbers;
-    shift = false;
+    shift.reset();
   }
   // The smiley / abc keys: the emoji page replaces the four key rows.
   void toggleEmoji() {
     page = (page == KeyPage::Emoji) ? KeyPage::Letters : KeyPage::Emoji;
-    shift = false;
+    shift.reset();
   }
   void showLetters() { page = KeyPage::Letters; }
   bool nums() const { return page == KeyPage::Numbers; }

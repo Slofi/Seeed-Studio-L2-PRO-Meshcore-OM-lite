@@ -14,7 +14,9 @@ namespace ui {
 
 // One key of the sheet: Char / Shift / Mode / Space / Send as their label, Del and the smiley as
 // vectors (the ASCII faces carry no glyph for them).
-void drawKeyCap(lgfx::LovyanGFX* d, const Rect& r, const KeyDef& key, bool shift);
+// S541: `shift` is upper case (Once or Lock) and `caps` is Lock alone; the shift key reads
+// "shift" / "Shift" / "CAPS" and Lock adds the underline bar.
+void drawKeyCap(lgfx::LovyanGFX* d, const Rect& r, const KeyDef& key, bool shift, bool caps);
 
 // The long-press preview bubble above `key` for the accented letter `cp` (0 draws nothing). The
 // caller passes the drawn key's rectangle, so the bubble sits over the finger's key.

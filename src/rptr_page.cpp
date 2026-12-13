@@ -836,6 +836,12 @@ int buildScreen(const ScreenIn& in, ScreenOut* out) {
       copyText(out->title, sizeof(out->title), "Advertising");
       const Draft* d = in.draft;
       char v[24];
+      // S541 (Filip): "there needs to be a way to send out a RPTR ADV, local and flood." Two action
+      // rows above the interval steppers, admin-only like every other row on this page.
+      if (in.loggedIn) {
+        addRow(out, "Advert now", advertNowWord(0), Act::AdvertNow, false, 0);
+        addRow(out, "Advert now", advertNowWord(1), Act::AdvertNow, false, 1);
+      }
       snprintf(v, sizeof(v), "%u min", d ? (unsigned)d->v.advertLocal : 0);
       addRow(out, "Local advert", v, Act::Step, false, 0);
       out->rows[out->count - 1].stepKeys = true;
@@ -1083,6 +1089,19 @@ ConfirmAsk confirmClock(uint32_t fromEpoch, uint32_t toEpoch) {
   copyText(ask.verb, sizeof(ask.verb), "Set clock");
   clockJumpText(ask.text, sizeof(ask.text), fromEpoch, toEpoch);
   return ask;
+}
+
+// S541: the Advertising page's two commands and the 30 s per-row guard. Plain arithmetic, so the
+// host test proves the exact text sent and the "wait Ns" the shell shows.
+const char* advertNowWord(uint8_t index) { return index == 1 ? "flood" : "local"; }
+const char* advertNowCommand(uint8_t index) {
+  return index == 1 ? kCliAdvertFlood : kCliAdvertLocal;
+}
+int advertNowWaitSec(uint32_t lastMs, bool lastValid, uint32_t nowMs) {
+  if (!lastValid) return 0;
+  const uint32_t elapsed = nowMs - lastMs;
+  if (elapsed >= kAdvertNowGuardMs) return 0;
+  return (int)((kAdvertNowGuardMs - elapsed + 999u) / 1000u);
 }
 
 bool tappable(Act act) { return act != Act::None; }

@@ -33,6 +33,15 @@ static int g_fail = 0;
     }                                                                      \
   } while (0)
 
+// S541: a shift transition says got/want, so an armed run names the broken rule.
+static void checkLevel(ShiftLevel got, ShiftLevel want, int line) {
+  if (got != want) {
+    printf("FAIL %s:%d  shift level: got %d, want %d\n", __FILE__, line, (int)got, (int)want);
+    ++g_fail;
+  }
+}
+#define CHECK_LEVEL(got, want) checkLevel(got, want, __LINE__)
+
 // --- 1. the toast's press rule ---------------------------------------------------------------------
 // The loop's shape, small enough to drive: a press dismisses a visible toast and spends the gesture;
 // the release runs the tap action only when the press was not spent, so the dismissing press fires
@@ -120,7 +129,7 @@ static void testKeyboardReset() {
   // Switch to 123, close, open again: letters, shift off (Filip's report).
   k.toggleNumbers();
   CHECK(k.nums());
-  k.toggleShift();          // shift on while on the numbers page
+  k.toggleShift(1000);      // shift on while on the numbers page
   k.close();
   CHECK(!k.open);
   CHECK(k.nums());          // closing keeps the page until the next open...
@@ -130,7 +139,7 @@ static void testKeyboardReset() {
   CHECK(!k.shift);
 
   // Shift on the letters page, close on shift, reopen: shift off.
-  k.toggleShift();
+  k.toggleShift(2000);
   CHECK(k.shift);
   k.close();
   k.openSheet();
@@ -308,9 +317,203 @@ static void testAccentBudget() {
   }
 }
 
+// --- S541: the one shift rule, and the four editors that use it ----------------------------------
+// Filip: a single tap capitalises the NEXT character, a double tap inside 400 ms locks CAPS, and a
+// typed character spends Once. Space / Del / Send never spend it ("shift, space, A" still works).
+static void testShiftRule() {
+  ShiftState s;
+  CHECK_LEVEL(s.level, ShiftLevel::Off);
+  CHECK(!s.isUpper() && !s.locked());
+
+  // One tap: Once; a letter spends it.
+  s.tap(1000);
+  CHECK_LEVEL(s.level, ShiftLevel::Once);
+  CHECK(s.isUpper() && !s.locked());
+  s.afterChar();
+  CHECK_LEVEL(s.level, ShiftLevel::Off);
+  CHECK(!s.isUpper());
+
+  // Space does NOT consume Once: the state stays upper until a real character calls afterChar().
+  s.tap(2000);
+  CHECK(s.isUpper());
+  CHECK(s.isUpper());          // no afterChar() for the space
+  s.afterChar();               // now a letter
+  CHECK(!s.isUpper());
+
+  // A second tap inside 400 ms locks; the lock survives any number of typed characters.
+  s.tap(3000);
+  s.tap(3400);
+  CHECK_LEVEL(s.level, ShiftLevel::Lock);
+  CHECK(s.locked() && s.isUpper());
+  s.afterChar();
+  s.afterChar();
+  CHECK_LEVEL(s.level, ShiftLevel::Lock);
+  s.tap(5000);                 // a tap on Lock turns it off
+  CHECK_LEVEL(s.level, ShiftLevel::Off);
+
+  // A second tap OUTSIDE 400 ms is Off, not Lock and not Once.
+  s.tap(6000);
+  s.tap(6500);                 // 500 ms later
+  CHECK_LEVEL(s.level, ShiftLevel::Off);
+  s.tap(7000);                 // a fresh tap starts Once again
+  CHECK_LEVEL(s.level, ShiftLevel::Once);
+  CHECK(!s.locked());
+
+  // The 400 ms edge itself counts as inside (<=).
+  s.reset();
+  s.tap(8000);
+  s.tap(8400);
+  CHECK_LEVEL(s.level, ShiftLevel::Lock);
+}
+
+// The KeyboardState integration: reset() on open / page switch, and afterChar spends Once.
+static void testShiftInKeyboardState() {
+  KeyboardState k;
+  k.openSheet();
+  CHECK(!k.shift.isUpper());
+  k.toggleShift(1000);
+  CHECK(k.shift.isUpper() && !k.shift.locked());
+  k.shift.afterChar();
+  CHECK(!k.shift.isUpper());
+  k.toggleShift(2000);
+  CHECK(k.shift.isUpper());
+  k.toggleNumbers();          // the 123/abc page switch resets, as before
+  CHECK(!k.shift.isUpper());
+  k.toggleShift(3000);
+  k.close();
+  k.openSheet();              // opening always resets
+  CHECK(!k.shift.isUpper());
+}
+
+// A source scan (the existing wiring-test style): all four editors own a ShiftState and call its
+// tap(), and no editor still flips a bool.
+static bool fileHasQuiet(const char* path, const char* needle) {
+  FILE* f = fopen(path, "rb");
+  if (f == nullptr) return false;
+  char line[4096];
+  bool found = false;
+  while (!found && fgets(line, sizeof(line), f) != nullptr) {
+    if (strstr(line, needle) != nullptr) found = true;
+  }
+  fclose(f);
+  return found;
+}
+
+static bool fileHas(const char* path, const char* needle) {
+  const bool found = fileHasQuiet(path, needle);
+  if (!found) {
+    printf("FAIL %s does not contain \"%s\" (want the shared ShiftState wiring)\n", path, needle);
+  }
+  return found;
+}
+
+static void testAllEditorsUseTheHelper() {
+  struct Wiring { const char* path; const char* own; const char* tap; };
+  static const Wiring w[] = {
+      {"../../src/ui/chat_layout.h", "ShiftState shift", "toggleShift(uint32_t nowMs)"},
+      {"../../src/main.cpp", "om::ui::ShiftState g_setEditShift", "g_setEditShift.tap("},
+      {"../../src/screens/nodes_tab.cpp", "om::ui::ShiftState g_nodeSearchShift",
+       "g_nodeSearchShift.tap("},
+      {"../../src/screens/rptr_tab.cpp", "om::ui::ShiftState g_rptrShift", "g_rptrShift.tap("},
+  };
+  for (const Wiring& x : w) {
+    if (!fileHas(x.path, x.own)) ++g_fail;
+    if (!fileHas(x.path, x.tap)) ++g_fail;
+  }
+  // No editor may still be a bool flipped with "!".
+  static const char* const noBool[] = {"g_setEditShift = !", "g_nodeSearchShift = !",
+                                       "g_rptrShift = !", "bool g_setEditShift",
+                                       "bool g_nodeSearchShift", "bool g_rptrShift"};
+  for (const char* n : noBool) {
+    const bool present = fileHasQuiet("../../src/main.cpp", n) ||
+                         fileHasQuiet("../../src/screens/nodes_tab.cpp", n) ||
+                         fileHasQuiet("../../src/screens/rptr_tab.cpp", n);
+    if (present) {
+      printf("FAIL an editor still flips a bool: %s (want ShiftState)\n", n);
+      ++g_fail;
+    }
+  }
+}
+
+// S541 / EST-351: on every page of every field no character is offered twice, each key the field
+// offers is one it accepts, and the two named rows carry "!" once and the apostrophe once.
+static void testNoDuplicateKey() {
+  struct F { KeyboardField f; const char* name; };
+  static const F fields[] = {
+      {KeyboardField::Chat, "Chat"},
+      {KeyboardField::NodeName, "NodeName"},
+      {KeyboardField::Base64Key, "Base64Key"},
+      {KeyboardField::WifiPassword, "WifiPassword"},
+      {KeyboardField::RptrPassword, "RptrPassword"},
+      {KeyboardField::RptrPosition, "RptrPosition"},
+      {KeyboardField::RptrRegion, "RptrRegion"},
+      {KeyboardField::NodeSearch, "NodeSearch"},
+  };
+  for (const F& f : fields) {
+    for (int nums = 0; nums <= 1; ++nums) {
+      bool seen[128] = {};
+      for (int r = 0; r < 4; ++r) {
+        KeyDef defs[10];
+        const int n = keyRow(nums != 0, r, defs, f.f);
+        for (int c = 0; c < n; ++c) {
+          if (defs[c].kind == KeyKind::Char && defs[c].label[0] != 0) {
+            const unsigned char ch = (unsigned char)defs[c].label[0];
+            if (ch < 128) {
+              if (seen[ch]) {
+                printf("FAIL duplicate key '%c' on %s%s (got it twice, want each character at most once)\n",
+                       defs[c].label[0], f.name, nums ? " 123" : " letters");
+                ++g_fail;
+              }
+              seen[ch] = true;
+            }
+            if (!keyboardAllowsChar(f.f, defs[c].label[0])) {
+              printf("FAIL %s offers '%c' but its filter refuses it (want offered => accepted)\n",
+                     f.name, defs[c].label[0]);
+              ++g_fail;
+            }
+          } else if (defs[c].kind == KeyKind::Space) {
+            if (seen[' ']) {
+              printf("FAIL duplicate space on %s%s (want one space key per page)\n", f.name,
+                     nums ? " 123" : " letters");
+              ++g_fail;
+            }
+            seen[' '] = true;
+          }
+        }
+      }
+    }
+  }
+  // The two named characters: "!" stays exactly once (kNumbers1) and "'" is the replacement in
+  // kSymbols (so "don't" can be typed). An apostrophe-refusing field does not offer it.
+  KeyDef defs[10];
+  int n = keyRow(true, 1, defs, KeyboardField::Chat);
+  int bangs = 0;
+  for (int i = 0; i < n; ++i) {
+    if (defs[i].kind == KeyKind::Char && defs[i].label[0] == '!') ++bangs;
+  }
+  if (bangs != 1) { printf("FAIL '!' on the chat numbers row: got %d, want 1\n", bangs); ++g_fail; }
+  n = keyRow(true, 2, defs, KeyboardField::Chat);
+  int apos = 0;
+  for (int i = 0; i < n; ++i) {
+    if (defs[i].kind == KeyKind::Char && defs[i].label[0] == '\'') ++apos;
+  }
+  if (apos != 1) { printf("FAIL apostrophe on the chat symbols row: got %d, want 1\n", apos); ++g_fail; }
+  n = keyRow(true, 2, defs, KeyboardField::RptrPosition);
+  for (int i = 0; i < n; ++i) {
+    if (defs[i].kind == KeyKind::Char && defs[i].label[0] == '\'') {
+      printf("FAIL RptrPosition offers an apostrophe its filter refuses (want it filtered out)\n");
+      ++g_fail;
+    }
+  }
+}
+
 int main() {
   testToastDismiss();
   testKeyboardReset();
+  testShiftRule();
+  testShiftInKeyboardState();
+  testAllEditorsUseTheHelper();
+  testNoDuplicateKey();
   testAccentMapping();
   testAccentHold();
   testAccentBudget();
@@ -318,6 +521,6 @@ int main() {
     printf("%d check(s) failed\n", g_fail);
     return 1;
   }
-  printf("EST-346: toast press rule, keyboard reset, accents and the byte limit all pass\n");
+  printf("EST-346: toast press rule, keyboard reset, accents, the byte limit, S541 shift and key uniqueness all pass\n");
   return 0;
 }

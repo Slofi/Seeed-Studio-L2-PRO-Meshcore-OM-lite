@@ -39,7 +39,8 @@ struct NodesView {
   bool search = false;      // the header row is a field (the magnifier was tapped)
   bool searchKb = false;    // the shared keyboard sheet is up
   bool searchNums = false;  // the sheet's 123 page
-  bool searchShift = false;
+  bool searchShift = false;   // upper case (Once or Lock)
+  bool searchCaps = false;    // S541: Lock
   const char* query = "";
   // EST-342: the long-press sheet. A menu (rows built by nodeMenuRows) or a trace result; nullptr
   // and no trace means the sheet is closed. The shell fills these from the contact table.

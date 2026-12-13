@@ -60,7 +60,15 @@ static void testConstants() {
   CHECK(kTapMin == 30);
   CHECK(kTabH == 30);
   CHECK(kRowH == 36);
-  CHECK(kSelRowH == kRowH && kSelManageH == kRowH);
+  CHECK(kSelRowH == kRowH);
+  // S541 exception, quoted from Filip: "the 'Manage channels' button at the bottom of the
+  // dropdown is too big, taking up space to easily select a desired channel." This ONE pinned footer
+  // is a slim 26 px row; kTapMin is NOT lowered for anything else.
+  if (kSelManageH != 26) {
+    printf("FAIL footer height: got %d, want 26 (S541 exception)\n", kSelManageH);
+    ++g_fail;
+  }
+  CHECK(kSelManageH < kTapMin);
   CHECK(kOskKeyH == 26);           // the value Filip agreed to try
   CHECK(kAdvertH == kTapMin && kChatHeadH == kTapMin);
   CHECK(kNodesHeadH == kTapMin);
@@ -180,7 +188,11 @@ static void testChat() {
 static void testSelector() {
   const Layout& L = l2();
   const ChatLayout g = chatLayoutFor(L, false, false, false, true);
-  CHECK(g.selManage.h == kRowH);
+  if (g.selManage.h != kSelManageH) {
+    printf("FAIL footer row height: got %d, want %d\n", g.selManage.h, kSelManageH);
+    ++g_fail;
+  }
+  CHECK(g.selManage.h < kRowH);
   CHECK(!g.selList.overlaps(g.selManage));
   CHECK(insideScreen(g.selPanel));
   CHECK(g.selList.bottom() == g.selManage.y);

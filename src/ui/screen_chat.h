@@ -46,7 +46,8 @@ struct ChatView {
   uint32_t nowWall = 0;     // the system clock now (real only when nowReal)
   bool nowReal = false;     // a real source has set the clock since boot
   bool osk = false;
-  bool shift = false;
+  bool shift = false;       // upper case (Once or Lock)
+  bool caps = false;        // S541: Lock, for the key cap CAPS look
   bool nums = false;
   bool emoji = false;               // the smiley page is open (replaces the four key rows)
   // The accent preview (EST-346): while a long press on s, c or z is past the threshold, the sheet

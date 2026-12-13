@@ -73,7 +73,7 @@ static int g_nodeShown = 0;
 static bool g_nodeSearch = false;      // the header row is a field
 static bool g_nodeSearchKb = false;    // the keyboard sheet is up
 static bool g_nodeSearchNums = false;  // the sheet's 123 page
-static bool g_nodeSearchShift = false;
+static om::ui::ShiftState g_nodeSearchShift;   // S541: the one shift rule
 static char g_nodeQuery[om::ui::kNodeSearchMaxBytes + 1] = "";   // what is typed, 31 bytes at most
 // refreshNodes()'s copy of the contact table (64 x 92 B): also PSRAM, never the loop stack.
 static om::MeshContact* g_contactScratch = nullptr;
@@ -285,6 +285,7 @@ static void buildNodesView(om::ui::NodesView& view) {
   view.searchKb = g_nodeSearchKb;
   view.searchNums = g_nodeSearchNums;
   view.searchShift = g_nodeSearchShift;
+  view.searchCaps = g_nodeSearchShift.locked();
   view.query = g_nodeQuery;
   if (g_nodeTraceOpen) {
     view.trace = &g_nodeTrace;
@@ -443,7 +444,7 @@ static void enterSearch() {
   g_nodeSearch = true;
   g_nodeSearchKb = true;
   g_nodeSearchNums = false;
-  g_nodeSearchShift = false;
+  g_nodeSearchShift.reset();
   g_nodeQuery[0] = 0;   // a fresh search never inherits the last one
   g_nodeScroll = 0;
   Serial.printf("[nodes] search open, %d contact(s)\n", g_nodeCount);
@@ -472,12 +473,12 @@ static void applySearchKey(const om::ui::EditorKeyHit& k) {
     case om::ui::KeyKind::Space: searchChar(' '); break;
     case om::ui::KeyKind::Del:   searchBackspace(); break;
     case om::ui::KeyKind::Shift:
-      g_nodeSearchShift = !g_nodeSearchShift;
+      g_nodeSearchShift.tap(millis());   // S541: one-shot, double tap locks
       drawHome();
       break;
     case om::ui::KeyKind::Mode:
       g_nodeSearchNums = !g_nodeSearchNums;
-      g_nodeSearchShift = false;
+      g_nodeSearchShift.reset();
       drawHome();
       break;
     case om::ui::KeyKind::Send:  searchConfirm(); break;   // the sheet's Done
@@ -493,6 +494,7 @@ void searchChar(char c) {
   if (n + 1 >= sizeof(g_nodeQuery)) return;   // 31 bytes, a contact name's own cap
   g_nodeQuery[n] = c;
   g_nodeQuery[n + 1] = 0;
+  g_nodeSearchShift.afterChar();   // S541: a typed character spends Once
   searchChanged();
 }
 

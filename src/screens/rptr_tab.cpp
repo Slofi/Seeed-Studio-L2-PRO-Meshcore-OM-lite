@@ -154,6 +154,12 @@ static char g_rptrApplyErrText[64] = "";
 static char g_rptrResult[64] = "";
 static bool g_rptrResultOk = false;
 static bool g_rptrResultPending = false;
+// S541: the Advertising page's two "Advert now" rows. Replies are named by the command they answer
+// (the two commands differ), so a second row queued behind the first cannot steal its answer; the
+// pair of stamps is the 30 s per-row guard.
+static bool g_rptrAdvertPending[om::rptr::kAdvertNowRows] = {};
+static uint32_t g_rptrAdvertLastMs[om::rptr::kAdvertNowRows] = {};
+static bool g_rptrAdvertLastValid[om::rptr::kAdvertNowRows] = {};
 
 // --- Console (the raw log, the only place CLI answers live)
 static constexpr int kRptrLogLines = om::rptr::kConsoleLines;
@@ -170,7 +176,7 @@ static char g_rptrAskArg[32] = "";
 // --- the keyboard sheet
 static bool g_rptrOsk = false;
 static bool g_rptrNums = false;
-static bool g_rptrShift = false;
+static om::ui::ShiftState g_rptrShift;   // S541: the one shift rule
 static bool g_rptrSecret = false;
 static uint8_t g_rptrField = (uint8_t)om::ui::KeyboardField::RptrPassword;
 static uint8_t g_rptrEditWhat = 0;   // 1 password, 2 name, 3 lat, 4 lon, 5 add-name, 6 console
@@ -253,6 +259,10 @@ static void rptrClearSession() {
   g_rptrResult[0] = 0;
   g_rptrResultPending = false;
   g_rptrStatusWait = false;
+  for (int i = 0; i < om::rptr::kAdvertNowRows; ++i) {
+    g_rptrAdvertPending[i] = false;
+    g_rptrAdvertLastValid[i] = false;
+  }
   g_rptrCoord.reset();
   g_rptrClockSent = 0;
   g_rptrInFlightDeadlineMs = 0;
@@ -627,6 +637,27 @@ static void rptrTakeReply(const om::RptrReply& rep) {
         g_rptrClockSent = 0;
       }
       rptrCheckApplyDone();
+    } else if (kind == kRptrOutWrite) {
+      // S541: the Advertising page's answer, named by the command it answers (the two differ), so a
+      // second row queued behind the first never steals it. OK says so in the page's own words;
+      // anything else is the repeater's own text, exactly as Apply reports it.
+      int idx = -1;
+      for (int i = 0; i < om::rptr::kAdvertNowRows; ++i) {
+        if (strcmp(rep.cmd, om::rptr::advertNowCommand((uint8_t)i)) == 0) idx = i;
+      }
+      if (idx >= 0 && g_rptrAdvertPending[idx]) {
+        g_rptrAdvertPending[idx] = false;
+        if (om::rptr::answerOk(rep.text)) {
+          snprintf(g_rptrResult, sizeof(g_rptrResult), "Advert sent (%s)",
+                   om::rptr::advertNowWord((uint8_t)idx));
+          g_rptrResultOk = true;
+        } else {
+          om::rptr::answerPlainText(rep.text, g_rptrResult, sizeof(g_rptrResult));
+          g_rptrResultOk = false;
+        }
+        g_rptrResultPending = false;
+        g_rptrDirty = true;
+      }
     }
   }
   if (rep.kind == (uint8_t)om::RptrReplyKind::Error) {
@@ -819,6 +850,18 @@ static void rptrPumpOutbox() {
       snprintf(g_rptrApplyErrText, sizeof(g_rptrApplyErrText), "No answer from the repeater");
       rptrCheckApplyDone();
     }
+    if (g_rptrInFlightKind == kRptrOutWrite) {
+      // S541: an advert without an answer is the page's "No answer", like a write that timed out.
+      for (int i = 0; i < om::rptr::kAdvertNowRows; ++i) {
+        if (!g_rptrAdvertPending[i]) continue;
+        if (strcmp(g_rptrInFlight, om::rptr::advertNowCommand((uint8_t)i)) != 0) continue;
+        g_rptrAdvertPending[i] = false;
+        snprintf(g_rptrResult, sizeof(g_rptrResult), "No answer");
+        g_rptrResultOk = false;
+        g_rptrResultPending = false;
+        g_rptrDirty = true;
+      }
+    }
     Serial.printf("[rptr] no answer to %s within %lu ms\n", g_rptrInFlight,
                   (unsigned long)(g_rptrInFlightDeadlineMs - g_rptrInFlightMs));
     // EST-367: a discover that never answers is the same fallback as "unknown command": read the
@@ -860,6 +903,14 @@ static void rptrPumpOutbox() {
       g_rptrApplyErr = true;
       snprintf(g_rptrApplyErrText, sizeof(g_rptrApplyErrText), "Not logged in, nothing sent");
       rptrCheckApplyDone();
+    }
+    for (int i = 0; i < om::rptr::kAdvertNowRows; ++i) {
+      if (!g_rptrAdvertPending[i]) continue;
+      if (strcmp(o.line, om::rptr::advertNowCommand((uint8_t)i)) != 0) continue;
+      g_rptrAdvertPending[i] = false;
+      snprintf(g_rptrResult, sizeof(g_rptrResult), "Not logged in, nothing sent");
+      g_rptrResultOk = false;
+      g_rptrResultPending = false;
     }
   } else {
     // EST-364: the per-line deadline is upstream's own est_timeout plus the margin, never under the
@@ -1105,6 +1156,7 @@ static void buildRptrView(om::ui::RptrView& v) {
   }
   v.osk = g_rptrOsk;
   v.shift = g_rptrShift;
+  v.caps = g_rptrShift.locked();
   v.nums = g_rptrNums;
   v.field = g_rptrField;
   v.secret = g_rptrSecret;
@@ -1145,7 +1197,7 @@ static void rptrOpenSheet(uint8_t what, om::ui::KeyboardField field, const char*
   g_rptrTextLen = (int)strlen(g_rptrText);
   g_rptrOsk = true;
   g_rptrNums = field == om::ui::KeyboardField::RptrPosition;
-  g_rptrShift = false;
+  g_rptrShift.reset();
 }
 
 static bool rptrParseCoord(const char* text, bool lat, int32_t* e6) {
@@ -1211,11 +1263,11 @@ static void rptrSheetCommit() {
   drawRptrTab();
 }
 
-static void rptrAppendText(char ch) {
+static bool rptrAppendText(char ch) {
   const om::ui::KeyboardField field = (om::ui::KeyboardField)g_rptrField;
-  if (!om::ui::keyboardAllowsChar(field, ch)) return;
-  if (!om::ui::keyboardAcceptsBytes(field, g_rptrTextLen, 1)) return;
-  if ((size_t)g_rptrTextLen + 1 >= sizeof(g_rptrText)) return;
+  if (!om::ui::keyboardAllowsChar(field, ch)) return false;
+  if (!om::ui::keyboardAcceptsBytes(field, g_rptrTextLen, 1)) return false;
+  if ((size_t)g_rptrTextLen + 1 >= sizeof(g_rptrText)) return false;
   g_rptrText[g_rptrTextLen++] = ch;
   g_rptrText[g_rptrTextLen] = 0;
   if (field == om::ui::KeyboardField::RptrPassword) {
@@ -1224,16 +1276,17 @@ static void rptrAppendText(char ch) {
     snprintf(g_rptrText, sizeof(g_rptrText), "%s", filtered);
     g_rptrTextLen = (int)strlen(g_rptrText);
   }
+  return true;
 }
 
 static bool rptrKeyPressed(const om::ui::RptrKeyHit& key) {
   switch (key.kind) {
     case om::ui::KeyKind::Shift:
-      g_rptrShift = !g_rptrShift;
+      g_rptrShift.tap(millis());   // S541: one-shot, double tap locks
       break;
     case om::ui::KeyKind::Mode:
       g_rptrNums = !g_rptrNums;
-      g_rptrShift = false;
+      g_rptrShift.reset();
       break;
     case om::ui::KeyKind::Del:
       if (g_rptrSecret) {
@@ -1250,11 +1303,11 @@ static bool rptrKeyPressed(const om::ui::RptrKeyHit& key) {
       rptrSheetCommit();
       return true;
     case om::ui::KeyKind::Space:
-    case om::ui::KeyKind::Char: {
-      const char ch = (key.kind == om::ui::KeyKind::Space) ? ' ' : key.ch;
-      rptrAppendText(ch);
+      rptrAppendText(' ');   // S541: space never spends Once
       break;
-    }
+    case om::ui::KeyKind::Char:
+      if (rptrAppendText(key.ch)) g_rptrShift.afterChar();   // S541: a typed character spends Once
+      break;
     case om::ui::KeyKind::Reveal:
     case om::ui::KeyKind::Emoji:
     default:
@@ -1429,6 +1482,39 @@ static void rptrPageRowTapped(const om::rptr::UiRow& row, bool key, int dir) {
       g_rptrResultOk = true;
       g_rptrResultPending = false;
       break;
+    case om::rptr::Act::AdvertNow: {
+      // S541: send one advert now, the same way Discover sends its command — a logged-in write, the
+      // line in the console, the answer in the page's result line. Each row is guarded for 30 s.
+      if (!g_rptrLoggedIn) {
+        snprintf(g_rptrResult, sizeof(g_rptrResult), "Log in first");
+        g_rptrResultOk = false;
+        g_rptrResultPending = false;
+        break;
+      }
+      const uint8_t idx = row.index;
+      if (idx >= om::rptr::kAdvertNowRows) break;
+      const uint32_t now = millis();
+      const int wait = om::rptr::advertNowWaitSec(g_rptrAdvertLastMs[idx],
+                                                  g_rptrAdvertLastValid[idx], now);
+      if (wait > 0) {
+        snprintf(g_rptrResult, sizeof(g_rptrResult), "wait %ds", wait);
+        g_rptrResultOk = false;
+        g_rptrResultPending = false;
+        g_rptrDirty = true;
+        break;
+      }
+      g_rptrAdvertLastMs[idx] = now;
+      g_rptrAdvertLastValid[idx] = true;
+      g_rptrAdvertPending[idx] = true;
+      const char* cmd = om::rptr::advertNowCommand(idx);
+      snprintf(g_rptrResult, sizeof(g_rptrResult), "Sending advert (%s)...",
+               om::rptr::advertNowWord(idx));
+      g_rptrResultOk = true;
+      g_rptrResultPending = true;
+      rptrLog(">", cmd);
+      rptrQueue(cmd, kRptrOutWrite);   // the write kind Apply uses, never a read
+      break;
+    }
     case om::rptr::Act::MapPick:
       // EST-366 (rule 6): open the map centred on the repeater's draft position (or our GPS, or the
       // page's last default) with the centre point under the Map's own cross (EST-393).

@@ -28,6 +28,15 @@ static int g_fail = 0;
     }                                                                      \
   } while (0)
 
+// S541: the advert guard says got/want, so an armed run names the broken arithmetic.
+static void checkWait(int got, int want, int line) {
+  if (got != want) {
+    printf("FAIL %s:%d  advert wait: got %d, want %d\n", __FILE__, line, got, want);
+    ++g_fail;
+  }
+}
+#define CHECK_WAIT(got, want) checkWait(got, want, __LINE__)
+
 static void checkText(const char* got, const char* want, int line) {
   if (strcmp(got, want) != 0) {
     printf("FAIL %s:%d  got \"%s\", want \"%s\"\n", __FILE__, line, got, want);
@@ -543,6 +552,50 @@ static void testLayout() {
   CHECK(om::ui::rptrModalHitAt(m, m.box.right() + 5, m.box.y + 5) == om::ui::RptrModalHit::Outside);
 }
 
+// --- S541: the Advertising page and its two Advert now rows -------------------------------------
+static void testAdvertNow() {
+  Facts facts;
+  Draft draft;
+  RegionList regions;
+  ScreenIn in;
+  in.page = Page::Advertising;
+  in.loggedIn = true;
+  in.facts = &facts;
+  in.draft = &draft;
+  in.regions = &regions;
+  ScreenOut s;
+  CHECK(buildScreen(in, &s) == 4);   // two action rows, then the two interval steppers
+  CHECK_TEXT(s.rows[0].label, "Advert now");
+  CHECK(s.rows[0].act == Act::AdvertNow && s.rows[0].index == 0);
+  CHECK_TEXT(s.rows[0].value, "local");
+  CHECK_TEXT(s.rows[1].label, "Advert now");
+  CHECK(s.rows[1].act == Act::AdvertNow && s.rows[1].index == 1);
+  CHECK_TEXT(s.rows[1].value, "flood");
+  CHECK_TEXT(s.rows[2].label, "Local advert");
+  CHECK_TEXT(s.rows[3].label, "Flood advert");
+  CHECK(tappable(s.rows[0].act) && tappable(s.rows[1].act));
+
+  // The command text per index is the repeater's own pair.
+  CHECK_TEXT(advertNowCommand(0), "advert.zerohop");
+  CHECK_TEXT(advertNowCommand(1), "advert");
+  CHECK_TEXT(advertNowWord(0), "local");
+  CHECK_TEXT(advertNowWord(1), "flood");
+
+  // The 30 s per-row guard: no stamp -> allowed; just sent -> 30; 29999 ms -> 1; at 30 s -> allowed.
+  CHECK(kAdvertNowGuardMs == 30000);
+  CHECK_WAIT(advertNowWaitSec(1000, false, 2000), 0);
+  CHECK_WAIT(advertNowWaitSec(1000, true, 1000), 30);
+  CHECK_WAIT(advertNowWaitSec(1000, true, 1001), 30);
+  CHECK_WAIT(advertNowWaitSec(1000, true, 30999), 1);
+  CHECK_WAIT(advertNowWaitSec(1000, true, 31000), 0);
+  CHECK_WAIT(advertNowWaitSec(1000, true, 35000), 0);
+
+  // Before login the action rows are not offered, like the rest of the admin controls.
+  in.loggedIn = false;
+  buildScreen(in, &s);
+  for (int i = 0; i < s.count; ++i) CHECK(s.rows[i].act != Act::AdvertNow);
+}
+
 int main() {
   testBeforeAndAfterLogin();
   testApplyPlans();
@@ -552,6 +605,7 @@ int main() {
   testReadBacks();
   testList();
   testLayout();
+  testAdvertNow();
   if (g_fail == 0) {
     printf("  OK  est362: page model, Apply plans, clock guard, confirms, console, read-backs, list\n");
   }

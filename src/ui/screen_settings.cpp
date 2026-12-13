@@ -335,7 +335,7 @@ void drawEditor(lgfx::LovyanGFX* d, const SettingsLayout& L, const SettingsView&
       } else if (defs[c].kind == KeyKind::Reveal) {
         snprintf(defs[c].label, sizeof(defs[c].label), "%s", v.editReveal ? "hide" : "show");
       }
-      drawKeyCap(d, g.keys[r][c], defs[c], v.editShift);
+      drawKeyCap(d, g.keys[r][c], defs[c], v.editShift, v.editCaps);
     }
   }
 

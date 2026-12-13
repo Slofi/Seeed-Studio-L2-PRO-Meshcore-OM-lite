@@ -57,6 +57,7 @@ enum class Act : uint8_t {
   RegionToggle,  // one region's "Repeats floods here" checkbox
   RemoveRegion,  // one region's remove key
   Discover,      // neighbours: read the repeater's own table (`neighbors`)
+  AdvertNow,     // S541: send one advert now, index 0 local (`advert.zerohop`) / 1 flood (`advert`)
   MapPick,       // position: open the map picker
   ConsoleEdit,   // the console's free command line
   ConsoleSend,   // send what was typed
@@ -369,6 +370,16 @@ ConfirmAsk confirmRemoveRegion(const char* name);
 // A clock sync: no ask up to a day, the one sentence with both dates over a day, nothing when the
 // guard refuses (the page shows the refusal itself).
 ConfirmAsk confirmClock(uint32_t fromEpoch, uint32_t toEpoch);
+
+// S541: the Advertising page's two "Advert now" action rows. The local row is `advert.zerohop`, the
+// flood row is `advert` (the same two commands the Tanmatsu build takes). One row cannot be sent
+// again for kAdvertNowGuardMs; advertNowWaitSec() is the one guard arithmetic the shell reads.
+constexpr uint32_t kAdvertNowGuardMs = 30000;
+constexpr int kAdvertNowRows = 2;
+const char* advertNowWord(uint8_t index);       // "local" / "flood"
+const char* advertNowCommand(uint8_t index);    // "advert.zerohop" / "advert"
+// 0 when `index` may be sent now; else the whole seconds still to wait (rounded up).
+int advertNowWaitSec(uint32_t lastMs, bool lastValid, uint32_t nowMs);
 
 // True when `act` is something a finger can press. Log lines, facts and the status cells are not.
 bool tappable(Act act);

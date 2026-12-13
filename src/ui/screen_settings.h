@@ -49,7 +49,8 @@ struct SettingsView {
   const char* editText = "";
   const char* okLabel = "OK";
   bool editNums = false;         // the sheet's page: letters or 123
-  bool editShift = false;
+  bool editShift = false;       // upper case (Once or Lock)
+  bool editCaps = false;        // S541: Lock
   bool editReveal = false;       // EST-354: the password sheet's show/hide key
   int accentRow = -1;            // the held s/c/z key while its preview is up
   int accentCol = -1;

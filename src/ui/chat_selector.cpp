@@ -136,7 +136,8 @@ void drawChatSelector(lgfx::LovyanGFX* d, const SelectorModel& m, const Rect& pa
   if (manage.empty()) return;
   const int cy = manage.y + manage.h / 2;
   d->drawFastHLine(manage.x, manage.y, manage.w, kLine);
-  drawTextLeft(d, FontRole::SansBody, kAcc, kPanel, manage.x + kSelPadX, cy, "Manage channels");
+  // S541: the slimmer footer label uses the smaller meta face, so it still reads at 26 px.
+  drawTextLeft(d, FontRole::MonoMeta, kAcc, kPanel, manage.x + kSelPadX, cy, "Manage channels");
   drawChevron(d, manage.right() - kSelPadX - kSelChevronW, cy, kAcc, true);
 }
 

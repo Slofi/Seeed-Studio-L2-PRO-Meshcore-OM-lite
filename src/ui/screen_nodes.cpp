@@ -170,7 +170,7 @@ void drawSearchSheet(lgfx::LovyanGFX* d, const NodesView& v) {
     const int n = keyRow(v.searchNums, r, defs, KeyboardField::NodeSearch);
     for (int c = 0; c < n && c < g.keyCount[r]; ++c) {
       if (defs[c].kind == KeyKind::Send) snprintf(defs[c].label, sizeof(defs[c].label), "Done");
-      drawKeyCap(d, g.keys[r][c], defs[c], v.searchShift);
+      drawKeyCap(d, g.keys[r][c], defs[c], v.searchShift, v.searchCaps);
     }
   }
 }

@@ -651,7 +651,7 @@ void drawEmptyState(lgfx::LovyanGFX* d, const Rect& area, const char* title, con
 
 // --- the shared keyboard sheet's drawing (EST-352) ---------------------------------------------
 
-void drawKeyCap(lgfx::LovyanGFX* d, const Rect& r, const KeyDef& k, bool shift) {
+void drawKeyCap(lgfx::LovyanGFX* d, const Rect& r, const KeyDef& k, bool shift, bool caps) {
   const bool on = (k.kind == KeyKind::Send) || (k.kind == KeyKind::Shift && shift);
   const uint16_t bg = on ? kSelBg2 : kKeyBg;
   d->fillRoundRect(r.x, r.y, r.w, r.h, kKeyRadius, bg);
@@ -688,13 +688,22 @@ void drawKeyCap(lgfx::LovyanGFX* d, const Rect& r, const KeyDef& k, bool shift) 
     return;
   }
   char label[8];
-  snprintf(label, sizeof(label), "%s",
-           k.kind == KeyKind::Shift ? (shift ? "CAPS" : "shift") : k.label);
+  if (k.kind == KeyKind::Shift) {
+    snprintf(label, sizeof(label), "%s", caps ? "CAPS" : (shift ? "Shift" : "shift"));
+  } else {
+    snprintf(label, sizeof(label), "%s", k.label);
+  }
   if (shift && label[0] >= 'a' && label[0] <= 'z') label[0] = (char)(label[0] - 32);
   setRole(d, FontRole::MonoMeta);
   d->setTextDatum(lgfx::textdatum_t::middle_center);
   d->setTextColor(fg, bg);
   d->drawString(label, cx, cy);
+  if (k.kind == KeyKind::Shift && caps) {
+    // S541: Lock must look different from Once, not only say "CAPS": a 2 px accent bar under the
+    // label, inside the key cap.
+    const int tw = textWidth(d, FontRole::MonoMeta, label);
+    d->fillRect(cx - tw / 2, cy + 7, tw, 2, kAcc);
+  }
 }
 
 // EST-390: the bubble's LOOK, at a rectangle the caller placed. The accent preview (EST-346/352) and

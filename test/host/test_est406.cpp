@@ -76,10 +76,12 @@ static void testSendKeyGone() {
         defs[5].kind == KeyKind::Send);
   CHECK(keyRow(false, 3, defs, KeyboardField::Base64Key) == 2 &&
         defs[1].kind == KeyKind::Send);
-  CHECK(keyRow(true, 3, defs, KeyboardField::Base64Key) == 5 &&
-        defs[4].kind == KeyKind::Send);
-  CHECK(keyRow(true, 3, defs, KeyboardField::RptrRegion) == 3 &&
-        defs[2].kind == KeyKind::Send);
+  // S541: the duplicated "+ / =" (Base64) and "-" (Region) keys left this bottom row; they are on
+  // row 1 of the same page, so the page still offers them once.
+  CHECK(keyRow(true, 3, defs, KeyboardField::Base64Key) == 2 &&
+        defs[1].kind == KeyKind::Send);
+  CHECK(keyRow(true, 3, defs, KeyboardField::RptrRegion) == 2 &&
+        defs[1].kind == KeyKind::Send);
   CHECK(keyRow(false, 3, defs, KeyboardField::RptrRegion) == 2 &&
         defs[1].kind == KeyKind::Send);
 }

@@ -28,6 +28,8 @@ constexpr ChatRedraw chatRedrawForKey(KeyKind kind, bool sheetOpen, bool selecto
                                       bool messageSheet) {
   if (!sheetOpen || selector || advertMenu || messageSheet) return ChatRedraw::Full;
   switch (kind) {
+    // S541: a letter can spend shift Once, and this sheet-only redraw repaints the key caps too
+    // (drawSheet draws every key), so CAPS/Shift fall back to lower case in the same frame.
     case KeyKind::Char:
     case KeyKind::Space:
     case KeyKind::Del:

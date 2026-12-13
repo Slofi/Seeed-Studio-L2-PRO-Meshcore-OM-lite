@@ -28,7 +28,9 @@ const char kLetters1[] = "asdfghjkl";
 const char kLetters2[] = "yxcvbnm";
 const char kNumbers0[] = "1234567890";
 const char kNumbers1[] = "@#$%&*()!-";   // 10 keys, the old row plus "!"
-const char kSymbols[] = "+=/:;!?_";   // 8: the numbers row already carries "-"
+// S541 (Filip: "there are two '!' on the keyboard"): kNumbers1 already carries "!", so this
+// row offers the apostrophe instead, and "don't" can be typed. addChars() filters it per field.
+const char kSymbols[] = "+=/:;'?_";   // 8: the numbers row already carries "-"
 
 int addChars(KeyboardField field, KeyDef* out, int at, const char* chars) {
   for (int i = 0; chars[i]; ++i) {
@@ -208,10 +210,9 @@ int keyRow(bool nums, int row, KeyDef* out, KeyboardField field) {
         put(out[n++], "", kKeyUnitWide, KeyKind::Del);
         return n;
       default:
+        // S541: the three base64 symbols already sit on row 1 of this page; repeating them here made
+        // the page offer the same character twice, which the no-duplicate host test forbids.
         put(out[n++], "abc", kKeyUnitWide, KeyKind::Mode);
-        put(out[n++], "+", kKeyUnit, KeyKind::Char);
-        put(out[n++], "/", kKeyUnit, KeyKind::Char);
-        put(out[n++], "=", kKeyUnit, KeyKind::Char);
         put(out[n++], "Send", kKeyUnitWide, KeyKind::Send);
         return n;
     }
@@ -227,8 +228,8 @@ int keyRow(bool nums, int row, KeyDef* out, KeyboardField field) {
         put(out[n++], "", kKeyUnitWide, KeyKind::Del);
         return n;
       default:
+        // S541: - is already on row 1 of this page; one key, one character.
         put(out[n++], "abc", kKeyUnitWide, KeyKind::Mode);
-        put(out[n++], "-", kKeyUnit, KeyKind::Char);
         put(out[n++], "Send", kKeyUnitWide, KeyKind::Send);
         return n;
     }

@@ -67,7 +67,8 @@ struct RptrView {
 
   // --- the keyboard sheet (name, position, region name, console line, password)
   bool osk = false;
-  bool shift = false;
+  bool shift = false;       // upper case (Once or Lock)
+  bool caps = false;        // S541: Lock
   bool nums = false;
   uint8_t field = 0;                // KeyboardField as a byte
   char editTitle[32] = "";

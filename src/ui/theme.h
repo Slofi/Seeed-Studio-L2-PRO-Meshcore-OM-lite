@@ -308,7 +308,10 @@ constexpr int16_t kSelPadX      = 7;
 constexpr int16_t kSelRowH      = kRowH;  // mock list rows: min 30 px
 constexpr int16_t kSelSectionH  = 15;  // "Channels" / "Direct messages"
 constexpr int16_t kSelEmptyH    = 22;  // "No direct messages yet"
-constexpr int16_t kSelManageH   = kRowH;  // the last row: Manage channels >
+// S541 (Filip): the pinned Manage channels footer was a full finger row and took space from the
+// channel list; it is a slim 26 px footer now, in the smaller meta face. The est517 size test keeps
+// an explicit exception for THIS one footer row and never lowers kTapMin.
+constexpr int16_t kSelManageH   = 26;  // the last row: Manage channels >
 constexpr int16_t kSelDot       = 5;   // the open chat's gold dot in the list
 constexpr int16_t kSelDotGap    = 6;   // dot -> name
 constexpr int16_t kSelGap       = 6;   // name -> age, preview -> unread count

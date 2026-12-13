@@ -151,7 +151,7 @@ static const char* g_setOkLabel = "OK";
 // EST-352: the shared keyboard sheet's page for the open editor (letters / 123, shift), and the
 // held s/c/z key whose accented letter the release enters.
 static bool g_setEditNums = false;
-static bool g_setEditShift = false;
+static om::ui::ShiftState g_setEditShift;   // S541: the one shift rule
 static bool g_setEditReveal = false;   // EST-354: the password sheet is showing its text
 static int g_setAccentRow = -1;
 static int g_setAccentCol = -1;
@@ -1010,6 +1010,7 @@ static void buildChatView(om::ui::ChatView& v) {
   v.nowReal = om::timeKeeper().realSinceBoot();
   v.osk = g_kb.open;
   v.shift = g_kb.shift;
+  v.caps = g_kb.shift.locked();   // S541: Lock looks different from Once
   v.nums = g_kb.nums();
   v.emoji = g_kb.emoji();
   // The held key's preview (EST-346): only while the bubble is actually up.
@@ -1241,6 +1242,7 @@ static void chatAccentCommit() {
     Serial.printf("[chat] accent U+%04lX refused: draft budget full\n", (unsigned long)g_accentCp);
     return;
   }
+  g_kb.shift.afterChar();   // S541: an accented letter is a typed character too
   Serial.printf("[chat] accent U+%04lX (%s), %u bytes in the draft\n", (unsigned long)g_accentCp,
                 bytes, (unsigned)strlen(g_kbText));
 }
@@ -1252,7 +1254,7 @@ static void chatKey(const om::ui::ChatHitResult& hit) {
   const int allow = chatDraftAllowance();
   switch (hit.keyKind) {
     case om::ui::KeyKind::Shift:
-      g_kb.toggleShift();
+      g_kb.toggleShift(millis());
       break;
     case om::ui::KeyKind::Mode:
       g_kb.toggleNumbers();
@@ -1275,7 +1277,8 @@ static void chatKey(const om::ui::ChatHitResult& hit) {
     case om::ui::KeyKind::Char: {
       char one[2] = {hit.keyCh, 0};
       if (g_kb.shift && !g_kb.nums() && one[0] >= 'a' && one[0] <= 'z') one[0] = (char)(one[0] - 32);
-      om::ui::composeAppend(g_kbText, (int)sizeof(g_kbText), one, allow);
+      // S541: only a character that was actually entered spends Once (a full draft refuses it).
+      if (om::ui::composeAppend(g_kbText, (int)sizeof(g_kbText), one, allow)) g_kb.shift.afterChar();
       break;
     }
   }
@@ -1675,7 +1678,7 @@ static void setGo(SetPage p) {
   if (p == SetPage::NameEdit || p == SetPage::ChanKey || p == SetPage::WifiPass ||
       p == SetPage::ScopeEdit) {
     g_setEditNums = false;
-    g_setEditShift = false;
+    g_setEditShift.reset();
     g_setEditReveal = false;
     if (p == SetPage::WifiPass) g_editBuf[0] = 0;
     g_setAccentRow = -1;
@@ -2449,6 +2452,7 @@ static om::ui::SettingsView settingsView() {
   v.okLabel = g_setOkLabel;
   v.editNums = g_setEditNums;
   v.editShift = g_setEditShift;
+  v.editCaps = g_setEditShift.locked();
   v.editReveal = g_setEditReveal;
   v.accentRow = g_setAccentPreview ? g_setAccentRow : -1;
   v.accentCol = g_setAccentPreview ? g_setAccentCol : -1;
@@ -3492,11 +3496,11 @@ static void handleSettingsTap(int x, int y) {
     if (!key.pressed) return;
     switch (key.kind) {
       case om::ui::KeyKind::Shift:
-        g_setEditShift = !g_setEditShift;
+        g_setEditShift.tap(millis());
         break;
       case om::ui::KeyKind::Mode:
         g_setEditNums = !g_setEditNums;
-        g_setEditShift = false;
+        g_setEditShift.reset();
         break;
       case om::ui::KeyKind::Del:
         om::ui::composeBackspace(settingsEditBuf());   // one whole code point, never half an accent
@@ -3511,7 +3515,7 @@ static void handleSettingsTap(int x, int y) {
         settingsEditAppendChar(' ');
         break;
       case om::ui::KeyKind::Char:
-        settingsEditAppendChar(key.ch);
+        if (settingsEditAppendChar(key.ch)) g_setEditShift.afterChar();   // S541: Once is spent
         break;
       case om::ui::KeyKind::Emoji:
       default:
@@ -5164,7 +5168,7 @@ void loop() {
           chatAccentCommit();
           drawChat();
         } else if (setAccent) {
-          settingsEditAppendAccent();   // the name field only; the filter refuses a base64 key
+          if (settingsEditAppendAccent()) g_setEditShift.afterChar();   // S541
           drawSettings();
         } else if (g_tap.tapAllowed((int)x, (int)y, g_drag, g_acted)) {
           // EST-422: the ONE tap rule (ui/tap_rule.h). A gesture seen to end away from where it

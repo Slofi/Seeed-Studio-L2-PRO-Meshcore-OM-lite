@@ -363,11 +363,12 @@ static void handleNodeAction(om::ui::NodeAction action, int node) {
       return;
     }
     case om::ui::NodeAction::ResetPath:
-      om::meshNodeResetPath(name);
-      // The path-dependent rows (Trace, Reset path) disappear now, so the sheet is rebuilt.
-      buildNodeMenu(node);
+      // S542 X2 (E026): a change, so it asks first ("Reset the path to <name>?" gold Reset; nothing
+      // is deleted). The node sheet stays open behind the confirm sheet for Cancel.
+      if (s_host.askConfirm != nullptr) {
+        s_host.askConfirm(om::ui::ConfirmKind::ResetPath, 0, name, false);
+      }
       drawHome();
-      showToast("Path reset");
       return;
     case om::ui::NodeAction::Favourite: {
       bool nowFav = false;
@@ -702,6 +703,25 @@ void removeConfirmed(const char* name) {
   g_nodeInfo = -1;
   refreshNodes();
   showToast("Contact removed");
+}
+
+// S542 X2 (E026): Reset path is a change, so its one tap-once chain runs here after the shared
+// sheet answered Confirm: reset the contact's out path, rebuild its open sheet (the path rows
+// disappear), and show ONE feedback, the toast.
+void resetPathConfirmed(const char* name) {
+  if (name == nullptr || name[0] == 0) return;
+  om::meshNodeResetPath(name);
+  refreshNodes();
+  for (int i = 0; i < g_nodeCount; ++i) {
+    if (strcmp(g_nodes[i].name, name) == 0) {
+      g_nodeMenu = i;
+      g_nodeSel = i;
+      buildNodeMenu(i);
+      break;
+    }
+  }
+  drawHome();
+  showToast("Path reset");
 }
 uint32_t seenSignature() { return g_nodeSig; }
 bool newNodeDot() { return g_newNodeDot; }

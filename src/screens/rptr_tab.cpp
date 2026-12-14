@@ -56,6 +56,11 @@ const GpsState& gps() {
 }
 bool visible() { return s_host.screenVisible != nullptr && s_host.screenVisible(); }
 bool redraw() { return s_host.redraw != nullptr && s_host.redraw(); }
+// S542 X2: the ONE door into the app-wide confirm sheet. Nothing changes here; the shell draws the
+// question as the frame overlay and calls the confirmed callback when the user answers Confirm.
+void rptrAsk(ui::ConfirmKind kind, int arg, const char* value, bool on = false) {
+  if (s_host.askConfirm != nullptr) s_host.askConfirm(kind, arg, value, on);
+}
 
 // EST-410: the same value as main.cpp's SET_LOOP_TASK_STACK_SIZE(16384). main.cpp's copy is static
 // to that file and only the [rptr] build log line prints it, so the one number is repeated here to
@@ -71,8 +76,10 @@ constexpr unsigned kLoopStackSize = 16384;
 //           settings list and the Console at the bottom.
 //   setting one page each, ONE Apply that sends and makes permanent (regions append `region save`),
 //           the result and the read-back on the same page.
-//   confirm only what is risky, as a pop-up over the page. No Send now, no Save to repeater, no CLI
-//           text outside the Console.
+//   S542 X2: every change (Apply on any draft page, Restart, Remove region, Set clock, Forget
+//           password, Path hash) asks in THE app-wide confirm sheet (Host::askConfirm); sending
+//           (Advert now, Discover, Scan, Login, Console) acts at once. No Send now, no Save to
+//           repeater, no CLI text outside the Console.
 // The rows, the exact lines and the confirmation rules live in rptr_page.h (host-tested); this is
 // the state, the taps and the radio queue.
 
@@ -169,12 +176,6 @@ static char g_rptrLog[kRptrLogLines][88];
 static int g_rptrLogCount = 0;
 static char g_rptrCmd[64] = "";                      // the console's free command line
 
-// --- the pop-up
-static bool g_rptrAskOpen = false;
-static om::rptr::ConfirmAsk g_rptrAsk;
-static int g_rptrAskWhat = 0;                        // 1 apply, 2 restart, 3 remove, 4 clock
-static char g_rptrAskArg[32] = "";
-
 // --- the keyboard sheet
 static bool g_rptrOsk = false;
 static bool g_rptrNums = false;
@@ -250,7 +251,6 @@ static void rptrClearSession() {
   g_rptrDefaultKnown = false;
   g_rptrDraft = om::rptr::Draft();
   g_rptrOsk = false;
-  g_rptrAskOpen = false;
   g_rptrOutCount = g_rptrOutHead = 0;
   g_rptrInFlightKind = 0xFF;
   g_rptrInFlight[0] = 0;
@@ -362,7 +362,6 @@ static void rptrBack() {
     g_rptrPageScroll = scroll;
     g_rptrResult[0] = 0;
     g_rptrResultPending = false;
-    g_rptrAskOpen = false;
     rptrSyncDraft();
     return;
   }
@@ -389,7 +388,6 @@ static void rptrGoPage(om::rptr::Page page) {
   g_rptrApplyPending = false;
   g_rptrApplyErr = false;
   g_rptrApplyErrText[0] = 0;
-  g_rptrAskOpen = false;
   g_rptrMapPick = false;
   rptrSyncDraft();
   if (!g_rptrLoggedIn) return;
@@ -415,10 +413,13 @@ static void rptrCheckApplyDone() {
     // applied, never a page the finger has moved on to.
     if (g_rptrPage == g_rptrApplyPage) rptrSyncDraft();
   }
-  // EST-366 (rule 9): an RPTR result is a notification too, but when the RPTR page itself is on
-  // screen its own result line already says it (the chat-open rule, one level up).
+  // S542 X2 (R10/I20): ONE feedback. When the RPTR page itself is on screen its result line already
+  // says it, so no toast is raised as well; the toast only carries the result to someone who
+  // switched screens while the apply was in flight.
   const bool onRptrPage = visible() && !g_rptrList && !g_rptrMapPick;
-  om::toasts::notify(om::ui::NoticeKind::Rptr, g_rptrResult, onRptrPage, om::sounds::dnd());
+  if (!onRptrPage) {
+    om::toasts::notify(om::ui::NoticeKind::Rptr, g_rptrResult, false, om::sounds::dnd());
+  }
 }
 
 // Start an Apply: the writes, then the read-backs for this page.
@@ -501,38 +502,58 @@ static void rptrClockPressed() {
     return;
   }
   if (verdict == om::rptr::ClockVerdict::NeedConfirm) {
-    const om::rptr::ConfirmAsk ask = om::rptr::confirmClock(g_rptrFacts.hasClock ? g_rptrFacts.clock : 0, our);
-    if (ask.need) {
-      g_rptrAsk = ask;
-      g_rptrAskWhat = 4;
-      g_rptrAskOpen = true;
+    char question[128] = "";
+    if (om::rptr::clockJumpText(question, sizeof(question),
+                                g_rptrFacts.hasClock ? g_rptrFacts.clock : 0, our) > 0) {
+      rptrAsk(ui::ConfirmKind::RptrSetClock, 0, question, false);
       return;
     }
   }
   rptrSetClockNow();
 }
 
-static void rptrRemoveRegion(const char* name) {
-  g_rptrAsk = om::rptr::confirmRemoveRegion(name);
-  g_rptrAskWhat = 3;
-  snprintf(g_rptrAskArg, sizeof(g_rptrAskArg), "%s", name != nullptr ? name : "*");
-  g_rptrAskOpen = g_rptrAsk.need;
+// S542 X2: the RPTR change questions, all through the one confirm sheet. The Apply question is
+// "Apply <page> changes to <repeater>?" and is red only for Radio or turning Repeat off.
+static void rptrAskApply(om::rptr::Page page) {
+  char value[80];
+  om::rptr::applyConfirmValue(page, g_rptrNode, value, sizeof(value));
+  const bool danger = om::rptr::applyIsDangerous(page, g_rptrDraft);
+  rptrAsk(danger ? ui::ConfirmKind::RptrApplyDanger : ui::ConfirmKind::RptrApply, (int)page,
+          value, false);
 }
 
-static void rptrRunAsk() {
-  switch (g_rptrAskWhat) {
-    case 1:
-      rptrApplyNow();
-      break;
-    case 2:
+static void rptrAskRestart() { rptrAsk(ui::ConfirmKind::RptrRestart, 0, g_rptrNode, false); }
+
+static void rptrAskForgetPassword() {
+  rptrAsk(ui::ConfirmKind::RptrForgetPassword, 0, g_rptrNode, false);
+}
+
+static void rptrAskPathHash(int next) {
+  rptrAsk(ui::ConfirmKind::RptrPathHash, next, om::rptr::pathHashText((uint8_t)next), false);
+}
+
+static void rptrRemoveRegion(const char* name) {
+  char v[48];
+  snprintf(v, sizeof(v), "%s", name != nullptr && name[0] ? name : "*");
+  rptrAsk(ui::ConfirmKind::RptrRemoveRegion, 0, v, false);
+}
+
+// S542 X2: the shell's confirmed callback. Only a Confirm reaches here (Cancel, Outside, Esc and a
+// dropped ask never do), so every action runs exactly once; no toast is raised for a result line.
+static void rptrConfirmApplied(ui::ConfirmKind kind, int arg, bool on, const char* value) {
+  (void)on;
+  switch (kind) {
+    case ui::ConfirmKind::RptrRestart:
       rptrLog(">", om::rptr::kCliReboot);
       rptrQueue(om::rptr::kCliReboot, kRptrOutCmd);
       snprintf(g_rptrResult, sizeof(g_rptrResult), "Restarting");
       g_rptrResultOk = true;
+      g_rptrResultPending = false;
+      g_rptrDirty = true;
       break;
-    case 3: {
+    case ui::ConfirmKind::RptrRemoveRegion: {
       char removeLine[80];
-      om::rptr::cliRegionRemove(removeLine, sizeof(removeLine), g_rptrAskArg);
+      om::rptr::cliRegionRemove(removeLine, sizeof(removeLine), value != nullptr ? value : "*");
       char lines[2][80];
       snprintf(lines[0], sizeof(lines[0]), "%s", removeLine);
       snprintf(lines[1], sizeof(lines[1]), "%s", om::rptr::kCliRegionSave);
@@ -540,22 +561,36 @@ static void rptrRunAsk() {
       char reads[om::rptr::kReadBackMax][24];
       const int n = om::rptr::readBackLines(om::rptr::Page::Regions, reads);
       for (int i = 0; i < n; ++i) rptrQueue(reads[i], kRptrOutRead);
+      g_rptrDirty = true;
       break;
     }
-    case 4:
+    case ui::ConfirmKind::RptrSetClock:
       rptrSetClockNow();
+      g_rptrDirty = true;
+      break;
+    case ui::ConfirmKind::RptrForgetPassword:
+      om::rptrForget(g_rptrNode);
+      g_rptrRemembered = false;
+      snprintf(g_rptrResult, sizeof(g_rptrResult), "Password forgotten");
+      g_rptrResultOk = true;
+      g_rptrResultPending = false;
+      g_rptrDirty = true;
+      break;
+    case ui::ConfirmKind::RptrApply:
+    case ui::ConfirmKind::RptrApplyDanger:
+      if ((int)g_rptrPage == arg) {
+        g_rptrMapPick = false;   // the picker's Apply returns to the Position page with the result
+        rptrApplyNow();
+        g_rptrDirty = true;
+      }
+      break;
+    case ui::ConfirmKind::RptrPathHash:
+      g_rptrDraft.v.pathHash = (uint8_t)arg;
+      g_rptrDirty = true;
       break;
     default:
       break;
   }
-  g_rptrAskWhat = 0;
-}
-
-static void rptrOpenAsk(const om::rptr::ConfirmAsk& ask, int what) {
-  if (!ask.need) return;
-  g_rptrAsk = ask;
-  g_rptrAskWhat = what;
-  g_rptrAskOpen = true;
 }
 
 // The console's free line: sent verbatim through the same CLI path.
@@ -1190,12 +1225,6 @@ static void buildRptrView(om::ui::RptrView& v) {
   } else {
     rptrBuildPage(v);
   }
-  v.modal = g_rptrAskOpen;
-  if (g_rptrAskOpen) {
-    snprintf(v.modalText, sizeof(v.modalText), "%s", g_rptrAsk.text);
-    snprintf(v.modalVerb, sizeof(v.modalVerb), "%s", g_rptrAsk.verb);
-    v.modalWhat = g_rptrAskWhat;
-  }
   v.osk = g_rptrOsk;
   v.shift = g_rptrShift;
   v.caps = g_rptrShift.locked();
@@ -1418,17 +1447,11 @@ static void rptrPageRowTapped(const om::rptr::UiRow& row, bool key, int dir) {
       rptrGoPage((om::rptr::Page)row.index);
       break;
     case om::rptr::Act::Restart:
-      rptrOpenAsk(om::rptr::confirmRestart(), 2);
+      rptrAskRestart();
       break;
-    case om::rptr::Act::Apply: {
-      const om::rptr::ConfirmAsk ask = om::rptr::confirmForApply(g_rptrPage, g_rptrDraft);
-      if (ask.need) {
-        rptrOpenAsk(ask, 1);
-        break;
-      }
-      rptrApplyNow();
+    case om::rptr::Act::Apply:
+      rptrAskApply(g_rptrPage);
       break;
-    }
     case om::rptr::Act::Toggle:
       if (g_rptrPage == om::rptr::Page::Repeat) {
         g_rptrDraft.v.repeat = !g_rptrDraft.v.repeat;
@@ -1444,7 +1467,8 @@ static void rptrPageRowTapped(const om::rptr::UiRow& row, bool key, int dir) {
           if (v > 3) v = 0;
           g_rptrDraft.v.loop = (om::rptr::LoopDetect)v;
         } else if (row.index == 11) {
-          g_rptrDraft.v.pathHash = (uint8_t)((g_rptrDraft.v.pathHash + 1) % 3);
+          // S542 X2: a risky choice asks "Change path hash to N?" before the draft takes it.
+          rptrAskPathHash((int)((g_rptrDraft.v.pathHash + 1) % 3));
         }
       } else if (g_rptrPage == om::rptr::Page::AddRegion) {
         // Cycle the optional parent: the wildcard (none) and every named region.
@@ -1641,10 +1665,9 @@ static bool handleRptrTap(int x, int y) {
         drawRptrTab();
         return true;
       case om::ui::RptrMapPickHit::Apply:
-        // Back to the Position page first: the Apply's result line lives in that page's header, and
-        // rule 4 hides Apply again as soon as the read-back matches.
-        g_rptrMapPick = false;
-        rptrApplyNow();
+        // S542 X2: the picker's Apply goes through the SAME confirm rule as the Position Apply.
+        // The picker stays behind the sheet; Confirm closes it and applies, Cancel returns to it.
+        rptrAskApply(om::rptr::Page::Position);
         drawRptrTab();
         return true;
       case om::ui::RptrMapPickHit::Map:
@@ -1654,16 +1677,6 @@ static bool handleRptrTap(int x, int y) {
       default:
         return true;   // the panel/back are over the map; nothing else is a map tap
     }
-  }
-
-  if (g_rptrAskOpen) {
-    const om::ui::RptrModalLayout m = om::ui::rptrModalLayoutFor(L, g_rptrAsk.verb);
-    const om::ui::RptrModalHit hit = om::ui::rptrModalHitAt(m, x, y);
-    g_rptrAskOpen = false;
-    if (hit == om::ui::RptrModalHit::Confirm) rptrRunAsk();
-    else g_rptrResult[0] = 0;   // Cancel, and a tap outside is a Cancel (consumed)
-    drawRptrTab();
-    return true;
   }
 
   if (g_rptrOsk) {
@@ -1722,15 +1735,9 @@ static bool handleRptrTap(int x, int y) {
       rptrClockPressed();
       drawRptrTab();
       return true;
-    case om::ui::RptrHit::Apply: {
-      const om::rptr::ConfirmAsk ask = om::rptr::confirmForApply(g_rptrPage, g_rptrDraft);
-      if (ask.need) {
-        rptrOpenAsk(ask, 1);
-        break;
-      }
-      rptrApplyNow();
+    case om::ui::RptrHit::Apply:
+      rptrAskApply(g_rptrPage);
       break;
-    }
     case om::ui::RptrHit::BigButton:
       if (g_rptrRemembered) {
         char pw[om::rptr::kPasswordMax + 1] = "";
@@ -1761,10 +1768,8 @@ static bool handleRptrTap(int x, int y) {
       if (hit.row < 0 || hit.row >= g_rptrViewStore.screen.count) return true;
       const om::rptr::UiRow& row = g_rptrViewStore.screen.rows[hit.row];
       if (row.act == om::rptr::Act::Forget) {
-        om::rptrForget(g_rptrNode);
-        g_rptrRemembered = false;
-        snprintf(g_rptrResult, sizeof(g_rptrResult), "Password forgotten");
-        g_rptrResultOk = true;
+        // S542 X2 (E096): Forget password asks in the danger-red sheet first.
+        rptrAskForgetPassword();
         break;
       }
       int dir = 0;
@@ -1782,27 +1787,25 @@ static bool handleRptrTap(int x, int y) {
 
 }  // namespace
 
-void begin(const Host& host) { s_host = host; }
+void begin(Host& host) {
+  host.confirmed = &rptrConfirmApplied;   // S542 X2: the shell's confirmed door into RPTR
+  s_host = host;
+}
 
 void draw() { drawRptrTab(); }
 
 bool tap(int x, int y) { return handleRptrTap(x, y); }
 
-// EST-390: the same order as handleRptrTap (picker, confirmation, sheet, list, page), from the SAME
-// buildRptrView() the tap path uses. The tab bar, the gear and the fault mark are the shell's and are
-// handled before this call.
+// EST-390: the same order as handleRptrTap (picker, sheet, list, page), from the SAME
+// buildRptrView() the tap path uses. S542 X2: the confirm sheet is the shell's frame overlay, so it
+// is handled (tap and pressed look) above this module on every screen. The tab bar, the gear and the
+// fault mark are the shell's and are handled before this call.
 ui::PressTarget pressTarget(int x, int y) {
   const ui::Layout& L = ui::l2();
   ui::PressTarget out;
   buildRptrView(g_rptrViewStore);
   if (g_rptrMapPick) {
     out = ui::pressTargetForRptrMapPick(ui::rptrMapPickLayoutFor(L, rptrMapDirty()), x, y);
-    return out;
-  }
-  if (g_rptrAskOpen) {
-    const ui::RptrModalLayout m = ui::rptrModalLayoutFor(L, g_rptrAsk.verb);
-    const bool confirm = ui::rptrModalHitAt(m, x, y) == ui::RptrModalHit::Confirm;
-    out = ui::pressTargetForModalKey(confirm, m.cancel, m.confirm, x, y);
     return out;
   }
   if (g_rptrOsk) {
@@ -1870,12 +1873,13 @@ bool keyboardClose() {
   drawRptrTab();
   return true;
 }
-bool modalOpen() { return g_rptrAskOpen; }
 bool mapPickerOpen() { return g_rptrMapPick; }
 bool mapPickerDragging() { return g_rptrPickDragging; }
 // S541: the drawing's rule, not a second copy of it (ui/rptr_layout.h). The shell reads this before
-// it hit-tests the tab bar, so a tap on the picker's Apply row reaches Apply, never a tab.
-bool tabBarShown() { return ui::rptrTabBarShown(g_rptrAskOpen, g_rptrOsk, g_rptrMapPick); }
+// it hit-tests the tab bar, so a tap on the picker's Apply row reaches Apply, never a tab. S542 X2:
+// the confirm sheet is a shell overlay above the whole frame (it intercepts every tap itself), so
+// RPTR's own state no longer carries a "modal" flag here.
+bool tabBarShown() { return ui::rptrTabBarShown(false, g_rptrOsk, g_rptrMapPick); }
 bool listShowing() { return g_rptrList; }
 const char* openNodeName() { return g_rptrNode; }
 
@@ -1888,7 +1892,7 @@ void coordText(char* out, size_t cap, int32_t e6) { rptrCoordText(out, cap, e6);
 // each uses the height it draws. `dir` is +1 for the row below, -1 for the row above. Nothing while
 // the sheet, a confirmation or the map picker owns the frame.
 void scrollByRow(int dir) {
-  if (g_rptrOsk || g_rptrAskOpen || g_rptrMapPick) return;
+  if (g_rptrOsk || g_rptrMapPick) return;
   if (g_rptrList) {
     const ui::RptrListLayout rr = ui::rptrListLayoutFor(ui::l2());
     const int maxScroll = ui::rptrListMaxScroll(rr, g_rptrCount);

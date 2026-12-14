@@ -1,20 +1,22 @@
 // SPDX-License-Identifier: MIT
 // EST-410: the RPTR tab's own module, moved out of main.cpp the way map_tab.{h,cpp} was in EST-371.
-// It owns the tab's state (session, list/page scroll, the console queue, the confirmation, the map
-// picker and the keyboard sheet), drawRptrTab()/handleRptrTap(), the RPTR view builder and the
-// helpers only RPTR uses. rptr_link.cpp (the session), rptr_page.cpp (the rows) and rptr_model.cpp
-// (the parsers) are unchanged and stay where they are.
+// It owns the tab's state (session, list/page scroll, the console queue, the map picker and the
+// keyboard sheet), drawRptrTab()/handleRptrTap(), the RPTR view builder and the helpers only RPTR
+// uses. S542 X2: the confirmation is THE app-wide confirm sheet (ui/confirm_sheet.h), not RPTR
+// state. rptr_link.cpp (the session), rptr_page.cpp (the rows) and rptr_model.cpp (the parsers) are
+// unchanged and stay where they are.
 //
 // The shell services it needs come in through the small Host below, set once in setup(): the status
 // bar, the tab bar model, the raw GPS fix, the toast, whether the RPTR screen is the one on the
-// glass, and the shell's redraw. The frame buffer itself is not a service: ui/screen_rptr.cpp draws
-// through omFrameBegin()/omFrameEnd() exactly as before.
+// glass, the shell's redraw and the one confirm sheet. The frame buffer itself is not a service:
+// ui/screen_rptr.cpp draws through omFrameBegin()/omFrameEnd() exactly as before.
 #pragma once
 
 #include <stddef.h>
 #include <stdint.h>
 
 #include "gps_sky.h"
+#include "ui/confirm_sheet.h"
 #include "ui/layout.h"
 #include "ui/press.h"
 #include "ui/widgets.h"
@@ -38,9 +40,15 @@ struct Host {
   // The shell's redrawCurrentScreen(); its bool answer (a running screen change refused the frame)
   // was never read on the RPTR paths, and it is not read here either.
   bool (*redraw)() = nullptr;
+  // S542 X2: THE app-wide confirm sheet, the way Nodes reaches it. `askConfirm` is the shell's
+  // askChange (opens the question as the frame overlay); `confirmed` is installed by begin() and
+  // the shell's applyConfirmed calls it for an RPTR ConfirmKind so the answer runs on this module's
+  // own session/draft state.
+  void (*askConfirm)(ui::ConfirmKind, int, const char*, bool) = nullptr;
+  void (*confirmed)(ui::ConfirmKind, int, bool, const char*) = nullptr;
 };
 
-void begin(const Host& host);
+void begin(Host& host);   // installs host.confirmed (RPTR's confirmed handler)
 
 // The whole tab: the normal frame, one tap, the drag and its release, and the asynchronous pump.
 void draw();
@@ -67,7 +75,6 @@ bool keyboardText(char ch);
 bool keyboardBackspace();
 bool keyboardConfirm();
 bool keyboardClose();     // Esc and the tap above the sheet both just close it
-bool modalOpen();         // a confirmation is up
 bool mapPickerOpen();     // the Position page's map picker is the whole frame
 bool mapPickerDragging();
 // S541: true only when the tab bar is on the glass (no confirmation, no keyboard sheet, no map

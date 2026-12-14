@@ -53,6 +53,15 @@ enum class ConfirmKind : uint8_t {
   Toggle,            // any other Settings on/off row (arg = its SetAct id)
   ClearMarker,       // Settings > Map > Clear marker
   RemoveContact,     // Nodes long-press menu > Remove contact
+  ResetPath,         // S542 X2: Nodes long-press menu > Reset path (gold: nothing is deleted)
+  // S542 X2: RPTR's changes, all in THE same sheet (M2 is gone).
+  RptrRestart,       // Restart repeater (danger)
+  RptrRemoveRegion,  // a region's "x" key (danger)
+  RptrSetClock,      // the clock jump confirmation (gold)
+  RptrForgetPassword,  // the remembered repeater password (danger)
+  RptrApply,         // Apply a draft page (gold)
+  RptrApplyDanger,   // Apply Radio, or Repeat turned off (red)
+  RptrPathHash,      // More > Path hash cycle (gold)
 };
 
 // Destructive answers keep the red key; non-destructive confirmations use the gold one. Turning
@@ -65,6 +74,10 @@ constexpr bool confirmIsDangerous(ConfirmKind k, bool nextOn = true) {
     case ConfirmKind::ClearMessages:
     case ConfirmKind::ClearMarker:
     case ConfirmKind::RemoveContact:
+    case ConfirmKind::RptrRestart:
+    case ConfirmKind::RptrRemoveRegion:
+    case ConfirmKind::RptrForgetPassword:
+    case ConfirmKind::RptrApplyDanger:
       return true;
     case ConfirmKind::WifiSwitch:
     case ConfirmKind::BtSwitch:
@@ -84,6 +97,11 @@ constexpr const char* confirmVerbFor(ConfirmKind k, bool nextOn = true) {
     case ConfirmKind::ClearMessages:  return "Clear";
     case ConfirmKind::ClearMarker:    return "Clear";
     case ConfirmKind::RemoveContact:  return "Remove";
+    case ConfirmKind::ResetPath:      return "Reset";
+    case ConfirmKind::RptrRestart:    return "Restart";
+    case ConfirmKind::RptrRemoveRegion: return "Remove";
+    case ConfirmKind::RptrSetClock:   return "Set clock";
+    case ConfirmKind::RptrForgetPassword: return "Forget";
     case ConfirmKind::WifiSwitch:
     case ConfirmKind::BtSwitch:
     case ConfirmKind::KeyboardSwitch:
@@ -142,6 +160,31 @@ inline void confirmQuestionFor(ConfirmKind k, bool nextOn, const char* value, ch
     case ConfirmKind::RemoveContact:
       snprintf(out, (size_t)cap, "Remove contact %s?", v);
       break;
+    case ConfirmKind::ResetPath:
+      snprintf(out, (size_t)cap, "Reset the path to %s?", v);
+      break;
+    case ConfirmKind::RptrRestart:
+      snprintf(out, (size_t)cap,
+               "Restart %s? It will be unreachable for a few seconds.", v);
+      break;
+    case ConfirmKind::RptrRemoveRegion:
+      snprintf(out, (size_t)cap, "Remove region %s? Floods will no longer repeat there.", v);
+      break;
+    case ConfirmKind::RptrSetClock:
+      // The RPTR model's clockJumpText() owns the two local dates; its sentence is the question.
+      snprintf(out, (size_t)cap, "%s", v);
+      break;
+    case ConfirmKind::RptrForgetPassword:
+      snprintf(out, (size_t)cap, "Forget the saved password for %s?", v);
+      break;
+    case ConfirmKind::RptrApply:
+    case ConfirmKind::RptrApplyDanger:
+      // `value` is "<page> changes to <repeater>" (rptr::applyConfirmValue()).
+      snprintf(out, (size_t)cap, "Apply %s?", v);
+      break;
+    case ConfirmKind::RptrPathHash:
+      snprintf(out, (size_t)cap, "Change path hash to %s?", v);
+      break;
     default:
       out[0] = 0;
       break;
@@ -194,7 +237,7 @@ constexpr bool confirmCancelOnPress(const ConfirmSheetLayout& m, int x, int y) {
 // ------------------------------------------------------------------------------------ the state
 // The sheet's whole state. One instance app-wide (the shell's g_ask).
 struct ConfirmAsk {
-  static constexpr int kValueCap = 40;
+  static constexpr int kValueCap = 80;   // "Apply <page> changes to <repeater>" / clock question
   static constexpr int kTextCap = 160;
 
   bool open = false;
@@ -213,7 +256,14 @@ struct ConfirmAsk {
     value[0] = 0;
     text[0] = 0;
     if (!open) return false;
-    if (v != nullptr) snprintf(value, sizeof(value), "%s", v);
+    if (v != nullptr) {
+      // Bounded copy (not snprintf): a caller's longer string truncates here without a
+      // format-truncation warning in every host test that includes this header.
+      size_t n = strlen(v);
+      if (n >= sizeof(value)) n = sizeof(value) - 1;
+      memcpy(value, v, n);
+      value[n] = 0;
+    }
     confirmQuestionFor(k, on, value, text, (int)sizeof(text));
     return true;
   }

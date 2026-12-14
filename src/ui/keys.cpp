@@ -8,12 +8,15 @@
 namespace om {
 namespace ui {
 
-void drawSmallKey(lgfx::LovyanGFX* d, const Rect& r, const char* text, bool strong) {
-  d->fillRoundRect(r.x, r.y, r.w, r.h, kRadiusSm, strong ? kSelBg2 : kPanel2);
-  d->drawRoundRect(r.x, r.y, r.w, r.h, kRadiusSm, strong ? kAcc : kLine);
+void drawSmallKey(lgfx::LovyanGFX* d, const Rect& r, const char* text, bool strong, bool danger) {
+  const uint16_t bg = danger ? kDangerBg : (strong ? kSelBg2 : kPanel2);
+  const uint16_t line = danger ? kBad : (strong ? kAcc : kLine);
+  const uint16_t ink = danger ? kDangerInk : (strong ? kAccInk : kInk);
+  d->fillRoundRect(r.x, r.y, r.w, r.h, kRadiusSm, bg);
+  d->drawRoundRect(r.x, r.y, r.w, r.h, kRadiusSm, line);
   setRole(d, FontRole::MonoMeta);
   d->setTextDatum(lgfx::textdatum_t::middle_center);
-  d->setTextColor(strong ? kAccInk : kInk, strong ? kSelBg2 : kPanel2);
+  d->setTextColor(ink, bg);
   d->drawString(text, r.x + r.w / 2, r.y + r.h / 2);
 }
 

@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "ui/chat_layout.h"
+#include "ui/confirm_sheet.h"
 #include "ui/map_chrome.h"
 #include "ui/rgb565.h"
 #include "ui/rptr_layout.h"
@@ -180,12 +181,12 @@ static void testRptr() {
   CHECK(rptrPageHitAt(a, screen, 0, a.refresh.x + 2, a.refresh.y + 2).kind == RptrHit::Refresh);
   CHECK(rptrPageHitAt(a, screen, 0, a.sub.x + 2, a.sub.y + 2).kind == RptrHit::None);
 
-  // The confirmation's own geometry: two buttons, everything else cancels.
-  const RptrModalLayout m = rptrModalLayoutFor(L, "Restart");
+  // S542 X2: RPTR's confirmation is the shared sheet's geometry: two buttons, everything else cancels.
+  const ConfirmSheetLayout m = confirmSheetLayoutFor(L.width, L.height);
   CHECK(m.box.right() <= L.width && m.box.bottom() <= L.height);
-  CHECK(rptrModalHitAt(m, m.cancel.x + 2, m.cancel.y + 2) == RptrModalHit::Cancel);
-  CHECK(rptrModalHitAt(m, m.confirm.x + 2, m.confirm.y + 2) == RptrModalHit::Confirm);
-  CHECK(rptrModalHitAt(m, 0, 0) == RptrModalHit::Outside);
+  CHECK(confirmSheetHitAt(m, m.cancel.x + 2, m.cancel.y + 2) == ConfirmSheetHit::Cancel);
+  CHECK(confirmSheetHitAt(m, m.confirm.x + 2, m.confirm.y + 2) == ConfirmSheetHit::Confirm);
+  CHECK(confirmSheetHitAt(m, 0, 0) == ConfirmSheetHit::Outside);
 }
 
 // --- EST-352 ------------------------------------------------------------------------------------

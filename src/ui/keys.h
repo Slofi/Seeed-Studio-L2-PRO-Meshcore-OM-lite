@@ -16,8 +16,10 @@ namespace om {
 namespace ui {
 
 // A small mono key: the page rows' - / + / one-glyph keys and the zoom + / -. `strong` is the gold
-// selected form (kSelBg2 fill, gold edge), the resting form is kPanel2 with a kLine edge.
-void drawSmallKey(lgfx::LovyanGFX* d, const Rect& r, const char* text, bool strong);
+// selected form (kSelBg2 fill, gold edge), the resting form is kPanel2 with a kLine edge. `danger`
+// (S542 X2, R12) is the red form for a key that opens a destructive confirmation (the region "x").
+void drawSmallKey(lgfx::LovyanGFX* d, const Rect& r, const char* text, bool strong,
+                  bool danger = false);
 
 // The "< back" / "< list" key over a page or the map: a kPanel2 plate with the label 8 px in.
 void drawSheetBackKey(lgfx::LovyanGFX* d, const Rect& r, const char* label);

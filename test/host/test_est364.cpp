@@ -368,8 +368,6 @@ static void testRefreshLayout() {
   CHECK(om::ui::rptrPageHitAt(a, s, 0, (int16_t)(a.refreshTap.x - 1), ty).kind !=
         om::ui::RptrHit::Refresh);
   // And it does not eat the banner's Set clock button below it.
-  const om::ui::RptrModalHit unused = om::ui::RptrModalHit::None;
-  (void)unused;
   CHECK(om::ui::rptrPageHitAt(a, s, 0, (int16_t)(a.bannerButton.x + 2),
                               (int16_t)(a.bannerButton.y + 2)).kind ==
         om::ui::RptrHit::BannerButton);

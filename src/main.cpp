@@ -161,11 +161,15 @@ static int g_setAccentCol = -1;
 static uint32_t g_setAccentCp = 0;
 static bool g_setAccentPreview = false;
 static int g_chanPage = 0;           // the channel whose page is open
-// S542 X1: THE one confirm pop-up for the whole app (ui/confirm_sheet.h holds the state machine, the
-// geometry and the question; ui/confirm_sheet.cpp draws it as a frame overlay over every screen).
-// Every Settings on/off toggle, every destructive action (Settings, Nodes) and the important value
-// changes ask here, with Cancel on the left and the action verb on the right.
+// S542 X1/X2: THE one confirm pop-up for the whole app (ui/confirm_sheet.h holds the state machine,
+// the geometry and the question; ui/confirm_sheet.cpp draws it as a frame overlay over every
+// screen). Every Settings on/off toggle, every destructive action (Settings, Nodes), the important
+// value changes and every RPTR change ask here, with Cancel on the left and the action verb on the
+// right.
 static om::ui::ConfirmAsk g_ask;
+// S542 X2: the RPTR Host, kept so applyConfirmed can route an RPTR ConfirmKind through the
+// confirmed callback rptr_tab::begin() installed (the same shape Nodes uses with askConfirm).
+static om::rptr_tab::Host g_rptrHost;
 // The shared editor buffer: a MeshCore name is 31 bytes, a Wi-Fi passphrase 63 (EST-354).
 static char g_editBuf[64];
 static bool g_editNew = false;       // the name editor is naming a NEW channel
@@ -3457,6 +3461,23 @@ static void applyConfirmed(om::ui::ConfirmKind kind, int arg, bool on, const cha
       // Nodes owns the contact list and the node sheet; it closes the sheet and shows "Contact removed".
       om::nodes_tab::removeConfirmed(value);
       break;
+    case om::ui::ConfirmKind::ResetPath:
+      // S542 X2: Nodes > long-press menu > Reset path (gold Reset; nothing is deleted).
+      om::nodes_tab::resetPathConfirmed(value);
+      break;
+    case om::ui::ConfirmKind::RptrRestart:
+    case om::ui::ConfirmKind::RptrRemoveRegion:
+    case om::ui::ConfirmKind::RptrSetClock:
+    case om::ui::ConfirmKind::RptrForgetPassword:
+    case om::ui::ConfirmKind::RptrApply:
+    case om::ui::ConfirmKind::RptrApplyDanger:
+    case om::ui::ConfirmKind::RptrPathHash:
+      // S542 X2: RPTR's own session/draft state lives in screens/rptr_tab.cpp; its confirmed
+      // callback (installed by begin()) runs the answer there, once, after the sheet has closed.
+      if (g_rptrHost.confirmed != nullptr) {
+        g_rptrHost.confirmed(kind, arg, on, value);
+      }
+      break;
     case om::ui::ConfirmKind::Toggle:
       // Every other Settings ON/OFF row. There is no second feedback: the row redraws in its new
       // state (the sound toggles still play their test sound when switched on).
@@ -3855,7 +3876,9 @@ void setup() {
     rptrHost.toast = showToast;
     rptrHost.screenVisible = appRptrVisible;
     rptrHost.redraw = appRedraw;
-    om::rptr_tab::begin(rptrHost);
+    rptrHost.askConfirm = askChange;   // S542 X2: RPTR asks in the one confirm sheet
+    om::rptr_tab::begin(rptrHost);     // installs rptrHost.confirmed (RPTR's confirmed handler)
+    g_rptrHost = rptrHost;
   }
   bootStep("tabs");
   om::ui::loadFonts();                // anti-aliased VLW tables, needed before the first Nodes draw
@@ -4543,7 +4566,7 @@ static bool popupOpen() {
   // choosing a point, so they are sheets here too, exactly as they are for the timer.
   return g_ask.open || g_setSelOpen || g_posChoice || g_ownPick || g_selector || g_advertMenu ||
          g_bubMenuSeq != 0 || g_pathWinOpen || om::nodes_tab::modalOpen() ||
-         om::rptr_tab::modalOpen() || om::rptr_tab::mapPickerOpen();
+         om::rptr_tab::mapPickerOpen();
 }
 
 // EST-405: everything the ticket says must keep the auto-off timer paused. Defined here, after every

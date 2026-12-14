@@ -65,7 +65,7 @@ check('pressTargetForChrome(' in main_cpp, 'the tab bar/status keys come from th
 check('pressTargetForChrome(' in targets, 'press_targets.h implements the chrome map')
 for fn in ['pressTargetForNodesRow', 'pressTargetForNodeSheetRow', 'pressTargetForSelectorRow',
            'pressTargetForKeypad', 'pressTargetForEmojiCell', 'pressTargetForSettings',
-           'pressTargetForModalKey', 'pressTargetForMap', 'pressTargetForRptrList',
+           'pressTargetForConfirmSheet', 'pressTargetForMap', 'pressTargetForRptrList',
            'pressTargetForRptrPage', 'pressTargetForRptrMapPick']:
     check(fn in targets, f'press_targets.h implements {fn}')
     # Each map asks a hit test first; the ones that map a layout directly are the selector/keypad

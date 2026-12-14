@@ -387,11 +387,7 @@ static void testModals() {
         "confirm: a press outside the box draws nothing");
   check(confirmSheetHitAt(m, 2, 2) == ConfirmSheetHit::Outside,
         "confirm: outside answers Outside (Cancel)");
-  // The RPTR M2 modal is unchanged in X1 (X2 migrates it) and still uses its drawn keys.
-  const RptrModalLayout r = rptrModalLayoutFor(l2(), "Apply");
-  centre(r.confirm, &x, &y);
-  const PressTarget rc = pressTargetForModalKey(true, r.cancel, r.confirm, x, y);
-  check(rc.valid() && sameRect(rc.rect, r.confirm), "modal: the RPTR confirmation's key");
+  // S542 X2: RPTR's confirmation uses THE same sheet, so both its keys are these two targets.
 }
 
 // ---- 8. the Map chrome -------------------------------------------------------------------------

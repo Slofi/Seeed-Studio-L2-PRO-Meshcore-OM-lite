@@ -72,6 +72,9 @@ void setTrace(const ui::TraceView& tv, const char* title);   // a trace's hops c
 // S542 X1: the confirmed Remove contact (the one confirm sheet's Remove key). Closes the node
 // menu, removes the contact from MeshCore's table and refreshes the list; the shell redraws.
 void removeConfirmed(const char* name);
+// S542 X2: the confirmed Reset path (the one confirm sheet's gold Reset key). Clears the contact's
+// out path, rebuilds its open menu and toasts "Path reset" once.
+void resetPathConfirmed(const char* name);
 
 // The loop's gesture hooks. The shell keeps the press/release latches and the 60 ms frame clock;
 // these touch only the tab's own state.

@@ -81,11 +81,11 @@ for name in ("screen_nodes.cpp", "screen_chat.cpp", "screen_map.cpp", "screen_rp
 #    overlap), so a bar drawn there hid the confirmation, and a live tab hit test switched tabs
 #    instead of confirming the point. One rule, two readers: the drawing and the shell.
 rptr_screen = strip_comments((SRC / "ui" / "screen_rptr.cpp").read_text(encoding="utf-8"))
-if "else if (rptrTabBarShown(v.modal, v.osk, v.mapPick))" not in rptr_screen:
+if "else if (rptrTabBarShown(false, v.osk, v.mapPick))" not in rptr_screen:
     problems.append(
-        "src/ui/screen_rptr.cpp: drawTabBar is not guarded by rptrTabBarShown(v.modal, v.osk, v.mapPick)"
+        "src/ui/screen_rptr.cpp: drawTabBar is not guarded by rptrTabBarShown(false, v.osk, v.mapPick)"
     )
-if "bool tabBarShown() { return ui::rptrTabBarShown(g_rptrAskOpen, g_rptrOsk, g_rptrMapPick); }" not in rptr_tab:
+if "bool tabBarShown() { return ui::rptrTabBarShown(false, g_rptrOsk, g_rptrMapPick); }" not in rptr_tab:
     problems.append("src/screens/rptr_tab.cpp: tabBarShown() does not read the one ui rule")
 if main.count("om::rptr_tab::tabBarShown()") < 2:
     problems.append(

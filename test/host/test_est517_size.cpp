@@ -329,10 +329,10 @@ static void testRptr() {
   CHECK(containsRect(con.inputTap, con.input) && containsRect(con.sendTap, con.send));
   CHECK(con.inputTap.bottom() <= L.tabbar.y);
 
-  // The confirmation pop-up.
-  const RptrModalLayout modal = rptrModalLayoutFor(L, "Set");
-  atLeastMinimum(modal.cancelTap, "rptr modal: Cancel");
-  atLeastMinimum(modal.confirmTap, "rptr modal: Confirm");
+  // S542 X2: the confirmation is THE shared confirm sheet (RPTR's own modal is gone).
+  const ConfirmSheetLayout modal = confirmSheetLayoutFor(L.width, L.height);
+  atLeastMinimum(modal.cancelTap, "confirm sheet: Cancel");
+  atLeastMinimum(modal.confirmTap, "confirm sheet: Confirm");
   CHECK(!modal.cancelTap.overlaps(modal.confirmTap));
   CHECK(insideScreen(modal.box));
 

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // EST-362: the RPTR screen. Two things only: the list of repeaters (which scans when the tab opens)
 // and one page at a time (the repeater page, one setting, the regions, the neighbours, the console).
-// A confirmation is a pop-up over the page. The rows come from rptr_page.h; this file owns pixels and
-// rectangles only.
+// S542 X2: confirmations are THE app-wide confirm sheet (a shell overlay), not view state. The rows
+// come from rptr_page.h; this file owns pixels and rectangles only.
 #pragma once
 
 #include <LovyanGFX.hpp>
@@ -58,12 +58,6 @@ struct RptrView {
   char mapHint[40] = "";            // "z15 · drag the map"
   bool mapGps = false;              // a fix exists: "Use my GPS position" works
   bool mapApply = false;            // the point under the cross differs from the repeater's position
-
-  // --- the confirmation pop-up
-  bool modal = false;
-  char modalText[128] = "";
-  char modalVerb[12] = "";
-  int modalWhat = 0;                // the shell's own id for what the pop-up will do
 
   // --- the keyboard sheet (name, position, region name, console line, password)
   bool osk = false;

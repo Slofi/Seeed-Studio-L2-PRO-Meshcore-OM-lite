@@ -111,7 +111,8 @@ BIN75K="$(mktemp /tmp/om-lite-s541speed.XXXXXX)"
 BIN75Q="$(mktemp /tmp/om-lite-s541follow.XXXXXX)"
 BIN76="$(mktemp /tmp/om-lite-s541splash.XXXXXX)"
 BIN77="$(mktemp /tmp/om-lite-s542x1.XXXXXX)"
-trap 'rm -f "$BIN" "$BIN2" "$BIN3" "$BIN4" "$BIN5" "$BIN6" "$BIN7" "$BIN8" "$BIN9" "$BIN10" "$BIN11" "$BIN12" "$BIN13" "$BIN14" "$BIN15" "$BIN16" "$BIN17" "$BIN18" "$BIN19" "$BIN20" "$BIN21" "$BIN22" "$BIN23" "$BIN24" "$BIN25" "$BIN26" "$BIN27" "$BIN28" "$BIN29" "$BIN30" "$BIN31" "$BIN32" "$BIN33" "$BIN34" "$BIN35" "$BIN36" "$BIN37" "$BIN38" "$BIN39" "$BIN40" "$BIN41" "$BIN42" "$BIN43" "$BIN44" "$BIN45" "$BIN46" "$BIN47" "$BIN48" "$BIN49" "$BIN50" "$BIN51" "$BIN52" "$BIN53" "$BIN54" "$BIN55" "$BIN56" "$BIN57" "$BIN58" "$BIN59" "$BIN60" "$BIN61" "$BIN62" "$BIN63" "$BIN64" "$BIN65" "$BIN66" "$BIN67" "$BIN68" "$BIN69" "$BIN70" "$BIN71" "$BIN72" "$BIN73" "$BIN74" "$BIN75" "$BIN75R" "$BIN75D" "$BIN75S" "$BIN75T" "$BIN75K" "$BIN75Q" "$BIN76" "$BIN77"' EXIT
+BIN78="$(mktemp /tmp/om-lite-s542x2.XXXXXX)"
+trap 'rm -f "$BIN" "$BIN2" "$BIN3" "$BIN4" "$BIN5" "$BIN6" "$BIN7" "$BIN8" "$BIN9" "$BIN10" "$BIN11" "$BIN12" "$BIN13" "$BIN14" "$BIN15" "$BIN16" "$BIN17" "$BIN18" "$BIN19" "$BIN20" "$BIN21" "$BIN22" "$BIN23" "$BIN24" "$BIN25" "$BIN26" "$BIN27" "$BIN28" "$BIN29" "$BIN30" "$BIN31" "$BIN32" "$BIN33" "$BIN34" "$BIN35" "$BIN36" "$BIN37" "$BIN38" "$BIN39" "$BIN40" "$BIN41" "$BIN42" "$BIN43" "$BIN44" "$BIN45" "$BIN46" "$BIN47" "$BIN48" "$BIN49" "$BIN50" "$BIN51" "$BIN52" "$BIN53" "$BIN54" "$BIN55" "$BIN56" "$BIN57" "$BIN58" "$BIN59" "$BIN60" "$BIN61" "$BIN62" "$BIN63" "$BIN64" "$BIN65" "$BIN66" "$BIN67" "$BIN68" "$BIN69" "$BIN70" "$BIN71" "$BIN72" "$BIN73" "$BIN74" "$BIN75" "$BIN75R" "$BIN75D" "$BIN75S" "$BIN75T" "$BIN75K" "$BIN75Q" "$BIN76" "$BIN77" "$BIN78"' EXIT
 g++ -std=c++17 -Wall -Wextra -Werror -O2 -I ../../src test_layout.cpp -o "$BIN"
 "$BIN"
 # Migration (EST-340): identity bytes, the 16-byte -> 32-byte channel secret mapping, the
@@ -836,3 +837,15 @@ g++ -std=c++17 -Wall -Wextra -Werror -O2 -I ../../src test_s541_splash.cpp -o "$
 g++ -std=c++17 -Wall -Wextra -Werror -O2 -I ../../src test_s542_x1.cpp \
   ../../src/ui/node_menu.cpp -o "$BIN77"
 "$BIN77"
+
+# S542 round X2: the RPTR tab moves onto THE one confirmation pop-up (M2 is gone). C++: every RPTR
+# change kind's verb/colour/question in the shared sheet, the Apply rule for every draft page (only
+# Radio and Repeat OFF are red), the R12 danger colouring in the row model (Restart, Forget password,
+# the region "x" key, Repeat-off Apply) and Nodes Reset path as a gold Reset. Source checks: no
+# RptrModalLayout/drawModal/pressTargetForModalKey/M2 state left; RPTR's Host carries askConfirm and
+# the confirmed callback; every RPTR change asks and sending actions never do; the picker Apply
+# asks; one feedback (result line XOR toast).
+g++ -std=c++17 -Wall -Wextra -Werror -O2 -I ../../src test_s542_x2.cpp \
+  ../../src/rptr_model.cpp ../../src/rptr_page.cpp ../../src/timekeeper.cpp \
+  ../../src/ui/node_menu.cpp -o "$BIN78"
+"$BIN78"

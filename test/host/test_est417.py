@@ -223,8 +223,8 @@ def main(argv):
     need(rptr, "ui::listSnapScroll(", "the RPTR key scroll does not use the release clamp")
     need(rptr, "ui::kRptrRowH", "the RPTR list does not step its own rows")
     need(rptr, "ui::kRptrPageRowH", "an RPTR page does not step its own rows")
-    need(rptr, "g_rptrOsk || g_rptrAskOpen || g_rptrMapPick",
-         "an RPTR sheet, confirmation or picker would still scroll")
+    need(rptr, "g_rptrOsk || g_rptrMapPick",
+         "an RPTR sheet or picker would still scroll (the confirm sheet is the shell's)")
     need(rptrh, "void scrollByRow(int dir);", "the RPTR module does not expose the key scroll")
 
     # --- the map: one fixed step, through the drag's own path --------------------------------

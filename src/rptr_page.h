@@ -76,6 +76,9 @@ struct UiRow {
   // a small gold dot, so the user sees WHICH field is unsaved, not only that Apply is there.
   bool changed = false;
   char key[4] = "";       // draw one small key with this text ("x" to remove)
+  // S542 X2 (R12): the row's small key opens a red confirmation (the region "x"); draw it danger red
+  // while the row itself stays normal.
+  bool keyDanger = false;
   // EST-367: 0..100 draws a thin progress bar inside this row (the neighbour discovery's 60 s
   // window); 255 means no bar.
   uint8_t progress = 255;
@@ -355,21 +358,12 @@ int applyPlan(Page page, const Draft& d, const RegionList& regions, ApplyPlan* o
 constexpr int kReadBackMax = 4;
 int readBackLines(Page page, char out[kReadBackMax][24]);
 
-// Which actions store one answer / log line in the console, and the result the page shows.
-struct ConfirmAsk {
-  bool need = false;
-  char text[128] = "";
-  char verb[12] = "";
-};
-
-// The confirmation an Apply needs: only Radio (the repeater drops off the mesh until it restarts)
-// and switching Repeat off (the mesh beyond it goes silent). Everything else applies directly.
-ConfirmAsk confirmForApply(Page page, const Draft& d);
-ConfirmAsk confirmRestart();
-ConfirmAsk confirmRemoveRegion(const char* name);
-// A clock sync: no ask up to a day, the one sentence with both dates over a day, nothing when the
-// guard refuses (the page shows the refusal itself).
-ConfirmAsk confirmClock(uint32_t fromEpoch, uint32_t toEpoch);
+// S542 X2: the one confirm sheet's RPTR Apply rule. Every draft page's Apply (and the Position map
+// picker's Apply) asks "Apply <page> changes to <repeater>?"; Radio and turning Repeat off are the
+// red (danger) case, every other page is the gold one. Pure, so the host test owns the table.
+bool applyIsDangerous(Page page, const Draft& d);
+// The quoted form "<page> changes to <repeater>" for the Apply question.
+void applyConfirmValue(Page page, const char* repeater, char* out, size_t cap);
 
 // S541: the Advertising page's two "Advert now" action rows. The local row is `advert.zerohop`, the
 // flood row is `advert` (the same two commands the Tanmatsu build takes). One row cannot be sent

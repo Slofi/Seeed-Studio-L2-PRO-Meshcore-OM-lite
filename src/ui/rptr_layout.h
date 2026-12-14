@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // EST-362: RPTR geometry. Two layouts only: the list (a header with Scan, the rows) and one page (a
 // back key, a title, an optional status card with its refresh icon, an optional banner with one
-// button, the scrolling rows, and at most one Apply button). The confirmation is a pop-up over the
-// page, so it has its own small layout.
+// button, the scrolling rows, and at most one Apply button). S542 X2: the confirmation is THE
+// app-wide confirm sheet (ui/confirm_sheet.h), drawn as the shell's frame overlay, so RPTR keeps no
+// pop-up geometry of its own.
 //
 // Every rectangle is handed out here and the same rectangle answers the tap, so no screen repeats a
 // coordinate.
@@ -56,8 +57,6 @@ constexpr int16_t kRptrApplyGap = 3;    // between the last row and the Apply bu
 constexpr int16_t kRptrBigGap = 4;      // between the last row and the big Log in button
 constexpr int16_t kRptrKeyW = 26;       // a row's small key
 constexpr int16_t kRptrKeyH = 24;
-constexpr int16_t kRptrModalW = 288;
-constexpr int16_t kRptrModalH = 118;
 // EST-393 (Filip 2026-11-11 16:38): the picker's coordinate banner. It is 42 px and sits FLUSH with
 // the screen floor. Its bottom used to be L.tabbar.y (215), a leftover from when the map canvas
 // stopped above the tab bar; since EST-374 the canvas runs to y 240, so the banner hovered 25 px
@@ -186,20 +185,6 @@ RptrHitResult rptrListHitAt(const RptrListLayout& r, int count, int scroll, int 
 // the console's input/Send, and the row's own parts. `screen` is the same model the drawing uses.
 RptrHitResult rptrPageHitAt(const RptrPageLayout& a, const rptr::ScreenOut& screen, int scroll,
                             int x, int y);
-
-// The one confirmation pop-up. A tap outside the box is a Cancel and is consumed.
-struct RptrModalLayout {
-  Rect box;
-  Rect text;
-  Rect cancel;
-  Rect cancelTap;   // EST-S517-size: the 26 px key's 30 px finger target
-  Rect confirm;
-  Rect confirmTap;
-};
-
-RptrModalLayout rptrModalLayoutFor(const Layout& L, const char* verb);
-enum class RptrModalHit : uint8_t { None = 0, Cancel, Confirm, Outside };
-RptrModalHit rptrModalHitAt(const RptrModalLayout& m, int x, int y);
 
 // --------------------------------------------------------------------------------- the map picker
 // EST-366 (rule 6): the Position page's map. It is the Map tab's own renderer (map.cpp, offline

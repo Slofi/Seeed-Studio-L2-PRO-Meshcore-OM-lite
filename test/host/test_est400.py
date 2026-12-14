@@ -192,11 +192,14 @@ def main():
         fail("the Stepper/Toggle labels are still drawn unclipped")
 
     # ---- EST-398 #9: the shared wrapper ------------------------------------------------------
+    # S542 X2: the RPTR confirmation is THE app-wide confirm sheet, so the one wrapper that draws
+    # its question lives in ui/confirm_sheet.cpp (the old private wrapper in screen_rptr.cpp is gone).
+    confirm_sheet_cpp = read("src/ui/confirm_sheet.cpp")
     forbid(screen_rptr_cpp, "char line[48]", "the private 48-byte line buffer")
     forbid(screen_rptr_cpp, "lastSpace", "the private word break")
-    need(screen_rptr_cpp, "wrapText(text, measureWrapped", "the shared wrapper")
-    need(screen_rptr_cpp, "wrapConsumed(text, lines, n)", "the cut is detected")
-    need(screen_rptr_cpp, 'strncat(buf, "...",', "the cut tail says so")
+    need(confirm_sheet_cpp, "wrapText(q, measureBody", "the shared wrapper")
+    need(confirm_sheet_cpp, "wrapConsumed(q, lines, n)", "the cut is detected")
+    need(confirm_sheet_cpp, 'strncat(buf, "...",', "the cut tail says so")
 
     # ---- EST-398 #10: one shared file --------------------------------------------------------
     for fn in ("void drawSmallKey(", "void drawSheetBackKey(", "void drawActionKey(",

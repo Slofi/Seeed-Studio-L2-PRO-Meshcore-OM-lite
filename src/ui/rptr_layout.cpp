@@ -305,31 +305,5 @@ RptrMapPickHit rptrMapPickHitAt(const RptrMapPickLayout& m, int x, int y) {
   return RptrMapPickHit::None;
 }
 
-// ------------------------------------------------------------------------------------- the pop-up
-RptrModalLayout rptrModalLayoutFor(const Layout& L, const char* verb) {
-  (void)verb;
-  RptrModalLayout m;
-  const int16_t w = kRptrModalW < L.width - 16 ? kRptrModalW : (int16_t)(L.width - 16);
-  const int16_t h = kRptrModalH;
-  m.box = Rect{(int16_t)((L.width - w) / 2), (int16_t)((L.height - h) / 2), w, h};
-  m.text = Rect{(int16_t)(m.box.x + 10), (int16_t)(m.box.y + 10), (int16_t)(w - 20),
-                (int16_t)(h - 52)};
-  const int16_t bw = 96;
-  const int16_t bh = 26;
-  m.cancel = Rect{(int16_t)(m.box.x + 14), (int16_t)(m.box.bottom() - bh - 10), bw, bh};
-  m.confirm = Rect{(int16_t)(m.box.right() - 14 - bw), (int16_t)(m.box.bottom() - bh - 10), bw, bh};
-  // EST-S517-size: the 26 px pop-up keys get kTapMin targets, centred and still inside the box.
-  m.cancelTap = tapRectAround(m.cancel, m.box);
-  m.confirmTap = tapRectAround(m.confirm, m.box);
-  return m;
-}
-
-RptrModalHit rptrModalHitAt(const RptrModalLayout& m, int x, int y) {
-  if (m.cancelTap.contains(x, y)) return RptrModalHit::Cancel;
-  if (m.confirmTap.contains(x, y)) return RptrModalHit::Confirm;
-  // A tap outside the box cancels the confirmation and spends the gesture (Filip's rule).
-  return RptrModalHit::Outside;
-}
-
 }  // namespace ui
 }  // namespace om

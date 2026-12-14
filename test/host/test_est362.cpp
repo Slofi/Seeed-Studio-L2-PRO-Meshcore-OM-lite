@@ -14,6 +14,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "ui/confirm_sheet.h"
+
 #include "rptr_page.h"
 #include "ui/rptr_layout.h"
 
@@ -98,6 +100,7 @@ static void testBeforeAndAfterLogin() {
   buildScreen(in, &s);
   const UiRow* forget = findRow(s, "Forget password");
   CHECK(forget != nullptr && forget->act == Act::Forget);
+  CHECK(forget != nullptr && forget->danger);   // S542 X2: opens the red Forget popup
 
   // After login: the status card and the plain settings list, no Apply, no Log in.
   Status status;
@@ -315,17 +318,19 @@ static void testClockGuard() {
   CHECK(strstr(t, "10.11.2026 20:00") != nullptr);   // Filip writes dates dotted
   CHECK(strstr(t, "UTC") == nullptr);
 
-  // The pop-up is only for a jump over a day.
-  CHECK(!confirmClock(our - 3600u, our).need);
-  CHECK(!confirmClock(our - 86400u, our).need);
-  const ConfirmAsk ask = confirmClock(our - 86400u - 1u, our);
-  CHECK(ask.need);
-  CHECK_TEXT(ask.verb, "Set clock");
+  // S542 X2: the shared confirm sheet asks with clockJumpText's sentence, gold "Set clock".
+  char q[128];
+  clockJumpText(q, sizeof(q), our - 86400u - 1u, our);
+  om::ui::ConfirmAsk ask;
+  CHECK(ask.begin(om::ui::ConfirmKind::RptrSetClock, 0, q));
+  CHECK(strcmp(om::ui::confirmVerbFor(ask.kind, ask.on), "Set clock") == 0);
+  CHECK(!om::ui::confirmIsDangerous(ask.kind, ask.on));
   CHECK(strstr(ask.text, "10.11.2026") != nullptr);
   CHECK(strstr(ask.text, "UTC") == nullptr);
 }
 
 // --- which actions confirm ----------------------------------------------------------------------
+// S542 X2: every draft page's Apply asks in the one sheet; Radio and Repeat OFF are the red ones.
 static void testConfirmRules() {
   Facts facts;
   Draft d;
@@ -333,36 +338,63 @@ static void testConfirmRules() {
   regionsParse("*\nsi^ F", &regions);
   d.reset(facts, regions, "*", "");
 
-  CHECK(!confirmForApply(Page::Name, d).need);
-  CHECK(!confirmForApply(Page::Position, d).need);
-  CHECK(!confirmForApply(Page::Tx, d).need);
-  CHECK(!confirmForApply(Page::Advertising, d).need);
-  CHECK(!confirmForApply(Page::More, d).need);
-  CHECK(!confirmForApply(Page::Regions, d).need);
-  CHECK(!confirmForApply(Page::HomePicker, d).need);
-  CHECK(!confirmForApply(Page::DefaultPicker, d).need);
+  const Page plainPages[] = {Page::Name,     Page::Position,  Page::Tx,       Page::Advertising,
+                             Page::More,     Page::Regions,   Page::HomePicker, Page::DefaultPicker,
+                             Page::AddRegion, Page::Repeat};
+  for (Page p : plainPages) {
+    if (p == Page::Repeat) continue;   // tested in both directions below
+    CHECK(!applyIsDangerous(p, d));
+    char value[80];
+    applyConfirmValue(p, "Argus", value, sizeof(value));
+    CHECK(strstr(value, " changes to Argus") != nullptr);
+    om::ui::ConfirmAsk a;
+    CHECK(a.begin(om::ui::ConfirmKind::RptrApply, (int)p, value));
+    CHECK(strcmp(om::ui::confirmVerbFor(a.kind, a.on), "Apply") == 0);
+    CHECK(!om::ui::confirmIsDangerous(a.kind, a.on));
+    CHECK(strncmp(a.text, "Apply ", 6) == 0 && strstr(a.text, " changes to Argus?") != nullptr);
+  }
 
-  const ConfirmAsk radio = confirmForApply(Page::Radio, d);
-  CHECK(radio.need);
-  CHECK_TEXT(radio.verb, "Apply");
-  CHECK(strstr(radio.text, "restarts") != nullptr);
-  CHECK(strstr(radio.text, "drop off the mesh") != nullptr);
+  // Radio Apply is the red key.
+  CHECK(applyIsDangerous(Page::Radio, d));
+  char radioValue[80];
+  applyConfirmValue(Page::Radio, "Argus", radioValue, sizeof(radioValue));
+  CHECK_TEXT(radioValue, "Radio changes to Argus");
+  om::ui::ConfirmAsk radio;
+  CHECK(radio.begin(om::ui::ConfirmKind::RptrApplyDanger, (int)Page::Radio, radioValue));
+  CHECK(strcmp(om::ui::confirmVerbFor(radio.kind, radio.on), "Apply") == 0);
+  CHECK(om::ui::confirmIsDangerous(radio.kind, radio.on));
+  CHECK_TEXT(radio.text, "Apply Radio changes to Argus?");
 
-  // Repeat OFF is risky, Repeat ON is not.
+  // Repeat OFF is red, Repeat ON is gold.
   d.v.repeat = false;
-  const ConfirmAsk off = confirmForApply(Page::Repeat, d);
-  CHECK(off.need);
-  CHECK_TEXT(off.verb, "Apply");
-  CHECK(strstr(off.text, "stop passing floods") != nullptr);
+  CHECK(applyIsDangerous(Page::Repeat, d));
   d.v.repeat = true;
-  CHECK(!confirmForApply(Page::Repeat, d).need);
+  CHECK(!applyIsDangerous(Page::Repeat, d));
 
-  const ConfirmAsk restart = confirmRestart();
-  CHECK(restart.need && strcmp(restart.verb, "Restart") == 0);
-  CHECK(strstr(restart.text, "restart") != nullptr);
-  const ConfirmAsk remove = confirmRemoveRegion("si");
-  CHECK(remove.need && strcmp(remove.verb, "Remove") == 0);
-  CHECK(strstr(remove.text, "si") != nullptr);
+  // The other RPTR changes carry their own verb and colour in the same sheet.
+  om::ui::ConfirmAsk restart;
+  CHECK(restart.begin(om::ui::ConfirmKind::RptrRestart, 0, "Argus"));
+  CHECK(strcmp(om::ui::confirmVerbFor(restart.kind, restart.on), "Restart") == 0);
+  CHECK(om::ui::confirmIsDangerous(restart.kind, restart.on));
+  CHECK(strstr(restart.text, "Argus") != nullptr);
+
+  om::ui::ConfirmAsk remove;
+  CHECK(remove.begin(om::ui::ConfirmKind::RptrRemoveRegion, 0, "si"));
+  CHECK(strcmp(om::ui::confirmVerbFor(remove.kind, remove.on), "Remove") == 0);
+  CHECK(om::ui::confirmIsDangerous(remove.kind, remove.on));
+  CHECK(strstr(remove.text, "Remove region si?") != nullptr);
+
+  om::ui::ConfirmAsk forget;
+  CHECK(forget.begin(om::ui::ConfirmKind::RptrForgetPassword, 0, "Argus"));
+  CHECK(strcmp(om::ui::confirmVerbFor(forget.kind, forget.on), "Forget") == 0);
+  CHECK(om::ui::confirmIsDangerous(forget.kind, forget.on));
+  CHECK(strstr(forget.text, "Argus") != nullptr);
+
+  om::ui::ConfirmAsk path;
+  CHECK(path.begin(om::ui::ConfirmKind::RptrPathHash, 2, "3B"));
+  CHECK(strcmp(om::ui::confirmVerbFor(path.kind, path.on), "Apply") == 0);
+  CHECK(!om::ui::confirmIsDangerous(path.kind, path.on));
+  CHECK_TEXT(path.text, "Change path hash to 3B?");
 }
 
 // --- the console ---------------------------------------------------------------------------------
@@ -551,13 +583,16 @@ static void testLayout() {
   CHECK(om::ui::rptrPageHitAt(c, s, 0, r1.keyB.x + 2, r1.keyB.y + 2).kind ==
         om::ui::RptrHit::RowPlus);
 
-  // The pop-up: Cancel and Confirm are buttons, everywhere else (including outside the box) is a
-  // Cancel the caller consumes.
-  const om::ui::RptrModalLayout m = om::ui::rptrModalLayoutFor(L, "Apply");
-  CHECK(om::ui::rptrModalHitAt(m, m.cancel.x + 2, m.cancel.y + 2) == om::ui::RptrModalHit::Cancel);
-  CHECK(om::ui::rptrModalHitAt(m, m.confirm.x + 2, m.confirm.y + 2) == om::ui::RptrModalHit::Confirm);
-  CHECK(om::ui::rptrModalHitAt(m, 1, 1) == om::ui::RptrModalHit::Outside);
-  CHECK(om::ui::rptrModalHitAt(m, m.box.right() + 5, m.box.y + 5) == om::ui::RptrModalHit::Outside);
+  // S542 X2: RPTR's confirmation is THE app-wide confirm sheet; outside its keys is Cancel.
+  const om::ui::ConfirmSheetLayout m = om::ui::confirmSheetLayoutFor(L.width, L.height);
+  CHECK(m.box.right() <= L.width && m.box.bottom() <= L.height);
+  CHECK(om::ui::confirmSheetHitAt(m, m.cancel.x + 2, m.cancel.y + 2) ==
+        om::ui::ConfirmSheetHit::Cancel);
+  CHECK(om::ui::confirmSheetHitAt(m, m.confirm.x + 2, m.confirm.y + 2) ==
+        om::ui::ConfirmSheetHit::Confirm);
+  CHECK(om::ui::confirmSheetHitAt(m, 1, 1) == om::ui::ConfirmSheetHit::Outside);
+  CHECK(om::ui::confirmSheetHitAt(m, m.box.right() + 5, m.box.y + 5) ==
+        om::ui::ConfirmSheetHit::Outside);
 }
 
 // --- S541: the two Advert now rows, on the repeater's MAIN page under "Restart repeater" ----------

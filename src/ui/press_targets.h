@@ -184,19 +184,7 @@ inline PressTarget pressTargetForPositionChoice(const SettingsChoiceLayout& c, i
   return t;
 }
 
-// A confirmation pop-up's two keys (the RPTR M2 modal in X1 still passes its DRAWN rects here; X2
-// migrates it onto the shared sheet).
-inline PressTarget pressTargetForModalKey(bool confirmSide, const Rect& cancel, const Rect& confirm,
-                                          int x, int y) {
-  PressTarget t;
-  const Rect& r = confirmSide ? confirm : cancel;
-  if (r.empty() || !r.contains(x, y)) return t;
-  t.kind = PressKind::Button;
-  t.rect = r;
-  return t;
-}
-
-// S542 X1: THE app-wide confirm sheet's two keys. The tap rectangle IS the pressed rectangle
+// S542 X1/X2: THE app-wide confirm sheet's two keys (RPTR migrated onto it in X2). The tap rectangle IS the pressed rectangle
 // (cancelTap / confirmTap, both kTapMin tall), so a finger on the 2 px extension lights the key it
 // will actually press (I36). Outside the two keys is the consumed Cancel: no target at all.
 inline PressTarget pressTargetForConfirmSheet(const ConfirmSheetLayout& m, int x, int y) {

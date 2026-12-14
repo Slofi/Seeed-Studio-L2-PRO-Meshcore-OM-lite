@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-// EST-362: the RPTR screen's pixels. The list, one page, the console and the one confirmation pop-up.
+// EST-362: the RPTR screen's pixels. The list, one page and the console. S542 X2: the confirmation is
+// the app-wide confirm sheet (ui/confirm_sheet.cpp), drawn by the shell as a frame overlay.
 // Rectangles come from ui/rptr_layout.h (the same ones the taps use), colours and fonts from
 // ui/theme.h, keys from the shared sheet (ui/keyboard_draw.h).
 #include "ui/screen_rptr.h"
@@ -13,7 +14,6 @@
 #include "ui/keyboard_draw.h"
 #include "ui/keys.h"        // EST-400: the shared small keys (also the map picker's) and editorKeyAt
 #include "ui/map_pick.h"   // EST-384: the one picker, shared with the node's Fixed position
-#include "ui/text_wrap.h"  // EST-400: the shared wrapper for the confirmation pop-up
 
 namespace om {
 namespace ui {
@@ -106,7 +106,7 @@ void drawPageRow(lgfx::LovyanGFX* d, const RptrPageLayout& a, const rptr::UiRow&
     drawSmallKey(d, r.keyA, "-", false);
     drawSmallKey(d, r.keyB, "+", false);
   } else if (row.key[0]) {
-    drawSmallKey(d, r.keyA, row.key, false);
+    drawSmallKey(d, r.keyA, row.key, false, row.keyDanger);
   } else if (row.arrow) {
     drawSmallKey(d, r.keyA, ">", false);
   }
@@ -171,52 +171,6 @@ void drawBanner(lgfx::LovyanGFX* d, const RptrPageLayout& a, const rptr::ScreenO
     d->setTextDatum(lgfx::textdatum_t::middle_center);
     d->setTextColor(kAccInk, kSelBg2);
     d->drawString("Set clock", button.x + button.w / 2, button.y + button.h / 2);
-  }
-}
-
-// EST-400: the shared wrapper (ui/text_wrap.h) instead of a private one. The old loop broke only at
-// a space and stopped silently at a 47-byte line cap, so one long unbroken token was cut mid-word
-// and a box that ran out of rows said nothing. Now every line is a byte range of the source cut on a
-// drawable-unit boundary, and a box that cannot show all of the text ends its last line with "...".
-namespace {
-
-struct WrapCtx {
-  lgfx::LovyanGFX* d;
-  FontRole role;
-};
-
-int measureWrapped(void* ctx, const char* text, int len) {
-  WrapCtx* c = (WrapCtx*)ctx;
-  if (c == nullptr) return 0;
-  return measureText(c->d, c->role, text, len);
-}
-
-}  // namespace
-
-void drawWrapped(lgfx::LovyanGFX* d, FontRole role, uint16_t ink, uint16_t bg, const Rect& box,
-                 const char* text) {
-  if (d == nullptr || text == nullptr) return;
-  setRole(d, role);
-  const int lineH = 15;
-  const int top = box.y + 2;
-  int maxLines = (box.bottom() - top) / lineH;
-  if (maxLines < 1) maxLines = 1;
-  if (maxLines > kMaxWrapLines) maxLines = kMaxWrapLines;
-  WrapCtx ctx{d, role};
-  WrapLine lines[kMaxWrapLines];
-  const int n = wrapText(text, measureWrapped, &ctx, box.w, box.w, lines, maxLines);
-  const bool truncated = wrapConsumed(text, lines, n) < (int)strlen(text);
-  char buf[128];
-  for (int i = 0; i < n; ++i) {
-    int len = lines[i].len;
-    if (len < 0) len = 0;
-    if (len > (int)sizeof(buf) - 5) len = (int)sizeof(buf) - 5;
-    memcpy(buf, text + lines[i].start, (size_t)len);
-    buf[len] = 0;
-    if (i == n - 1 && truncated) strncat(buf, "...", sizeof(buf) - strlen(buf) - 1);
-    // The last line may also be cut by the buffer above: drawTextEllipsis is the one that guards the
-    // box width (and adds its own dots when the text it is handed still does not fit).
-    drawTextEllipsis(d, role, ink, bg, box.x, top + i * lineH, box.w, buf);
   }
 }
 
@@ -366,17 +320,6 @@ void drawPageStage(lgfx::LovyanGFX* d, const RptrView& v) {
   if (!a.big.empty()) drawActionKey(d, a.big, s.bigLabel, false);
 }
 
-void drawModal(lgfx::LovyanGFX* d, const RptrView& v) {
-  // A scrim: the page behind stays readable, but dimmed.
-  d->fillRect(0, 0, l2().width, l2().height, kPanel2);
-  const RptrModalLayout m = rptrModalLayoutFor(l2(), v.modalVerb);
-  d->fillRoundRect(m.box.x, m.box.y, m.box.w, m.box.h, kRadius, kPanel);
-  d->drawRoundRect(m.box.x, m.box.y, m.box.w, m.box.h, kRadius, kAcc);
-  drawWrapped(d, FontRole::SansBody, kInk, kPanel, m.text, v.modalText);
-  drawActionKey(d, m.cancel, "Cancel", false);
-  drawActionKey(d, m.confirm, v.modalVerb, true);
-}
-
 // EST-366 (rule 6): the Position page's map. EST-384 moved the pixels into ui/map_pick.cpp so the
 // node's own Fixed position draws the SAME picker; this wrapper only maps the RPTR view onto it.
 void drawMapPick(lgfx::LovyanGFX* d, const RptrView& v) {
@@ -434,12 +377,10 @@ void rptrScreenDraw(const RptrView& v) {
   } else {
     drawPageStage(d, v);
   }
-  if (v.modal) {
-    drawModal(d, v);
-  } else if (v.osk) {
+  if (v.osk) {
     // The sheet covers the tab bar, exactly like the chat composer's (Filip, S459).
     drawSheet(d, v);
-  } else if (rptrTabBarShown(v.modal, v.osk, v.mapPick)) {
+  } else if (rptrTabBarShown(false, v.osk, v.mapPick)) {
     // S541: never over the map picker. Its panel is flush with the floor (EST-393), so the bar hid
     // the Apply row; the same rule gates the shell's tab hit test (rptr_tab::tabBarShown()).
     drawTabBar(d, l2(), v.tabs);

@@ -474,7 +474,11 @@ int buildScreen(const ScreenIn& in, ScreenOut* out) {
         addRow(out, "Regions", regions, Act::None);
         addRow(out, "Clock", clock, Act::None);
         addRow(out, "Signal", signal, Act::None);
-        if (in.remembered) addRow(out, "Forget password", "", Act::Forget);
+        if (in.remembered) {
+          addRow(out, "Forget password", "", Act::Forget);
+          // S542 X2 (R12): opens the danger-red Forget popup, so the row is danger red too.
+          out->rows[out->count - 1].danger = true;
+        }
         out->bigButton = true;
         copyText(out->bigLabel, sizeof(out->bigLabel), in.busy ? "Logging in..." : "Log in");
         if (in.busy) copyText(out->banner, sizeof(out->banner), "Logging in to the repeater...");
@@ -684,6 +688,9 @@ int buildScreen(const ScreenIn& in, ScreenOut* out) {
       out->rows[out->count - 1].on = d ? d->v.repeat : true;
       out->rows[out->count - 1].changed = dirty.repeat;
       out->hasApply = in.draft != nullptr && dirty.repeat;
+      // S542 X2 (R12): turning Repeat off asks with the red key, so its Apply is red while the
+      // draft turns it off (turning it on is the normal gold one).
+      out->applyDanger = out->hasApply && d != nullptr && !d->v.repeat;
       copyText(out->banner, sizeof(out->banner),
                "Off means this repeater stops passing other nodes' floods on.");
       return out->count;
@@ -707,7 +714,10 @@ int buildScreen(const ScreenIn& in, ScreenOut* out) {
           r.index = (uint8_t)i;
           r.on = d != nullptr && i < kMaxRegions ? d->flood[i] : rg.allow;
           r.changed = d != nullptr && i < kMaxRegions && d->floodChanged[i];
-          if (!regionIsWildcard(rg)) copyText(r.key, sizeof(r.key), "x");
+          if (!regionIsWildcard(rg)) {
+            copyText(r.key, sizeof(r.key), "x");
+            r.keyDanger = true;   // S542 X2 (R12): the remove key opens a red popup
+          }
         }
       }
       char v[32];
@@ -1048,48 +1058,20 @@ int readBackLines(Page page, char out[kReadBackMax][24]) {
   return n;
 }
 
-// -------------------------------------------------------------------------------------- confirmation
-ConfirmAsk confirmForApply(Page page, const Draft& d) {
-  ConfirmAsk ask;
-  if (page == Page::Radio) {
-    ask.need = true;
-    copyText(ask.verb, sizeof(ask.verb), "Apply");
-    copyText(ask.text, sizeof(ask.text),
-             "The repeater will drop off the mesh until it restarts with the new radio settings.");
-  } else if (page == Page::Repeat && !d.v.repeat) {
-    ask.need = true;
-    copyText(ask.verb, sizeof(ask.verb), "Apply");
-    copyText(ask.text, sizeof(ask.text),
-             "The repeater will stop passing floods on, and nodes beyond it will lose that link.");
-  }
-  return ask;
+// ----------------------------------------------------------------------- S542 X2: the Apply ask
+// One confirmation rule for RPTR: every draft page's Apply (and the map picker's Apply) asks
+// "Apply <page> changes to <repeater>?" in the app's one sheet. Radio and turning Repeat off are
+// red (danger), every other page is the gold key.
+bool applyIsDangerous(Page page, const Draft& d) {
+  if (page == Page::Radio) return true;
+  if (page == Page::Repeat && !d.v.repeat) return true;
+  return false;
 }
 
-ConfirmAsk confirmRestart() {
-  ConfirmAsk ask;
-  ask.need = true;
-  copyText(ask.verb, sizeof(ask.verb), "Restart");
-  copyText(ask.text, sizeof(ask.text),
-           "The repeater will restart now and be unreachable for a few seconds.");
-  return ask;
-}
-
-ConfirmAsk confirmRemoveRegion(const char* name) {
-  ConfirmAsk ask;
-  ask.need = true;
-  copyText(ask.verb, sizeof(ask.verb), "Remove");
-  snprintf(ask.text, sizeof(ask.text), "Remove region %s? Floods will no longer repeat there.",
-           name != nullptr && name[0] ? name : "*");
-  return ask;
-}
-
-ConfirmAsk confirmClock(uint32_t fromEpoch, uint32_t toEpoch) {
-  ConfirmAsk ask;
-  if (toEpoch <= fromEpoch || (toEpoch - fromEpoch) <= kTimeMaxAheadSecs) return ask;
-  ask.need = true;
-  copyText(ask.verb, sizeof(ask.verb), "Set clock");
-  clockJumpText(ask.text, sizeof(ask.text), fromEpoch, toEpoch);
-  return ask;
+void applyConfirmValue(Page page, const char* repeater, char* out, size_t cap) {
+  if (out == nullptr || cap == 0) return;
+  snprintf(out, cap, "%s changes to %s", pageName(page),
+           (repeater != nullptr && repeater[0]) ? repeater : "the repeater");
 }
 
 // S541: the Advertising page's two commands and the 30 s per-row guard. Plain arithmetic, so the

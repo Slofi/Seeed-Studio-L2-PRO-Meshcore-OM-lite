@@ -14,19 +14,26 @@ namespace om {
 namespace ui {
 
 constexpr int16_t kNodeInfoRowH = 20;
-constexpr int16_t kNodeInfoHintH = 16;   // one mono line
-constexpr int16_t kNodeInfoHintGap = 2;  // body -> hint, and hint -> screen floor
+constexpr int16_t kNodeInfoHintH = 16;   // the floor reserve; no hint text now that Back is visible
+constexpr int16_t kNodeInfoHintGap = 2;  // body -> floor reserve, and reserve -> screen floor
 constexpr int16_t kNodeInfoBodyGap = 5;  // header -> first row
+// S542 X4 (R8): the shared Back key drawn inside the header row, top-left, with the node's name after it.
+constexpr int16_t kNodeInfoBackW = 50;
+constexpr int16_t kNodeInfoBackH = 18;
 
 struct NodeInfoLayout {
-  Rect back;   // the header row: the chevron and the name, and the tap that leaves
-  Rect body;   // the rows' viewport: the clip rect and the scroll's limit
-  Rect hint;   // "tap the header to go back", on the floor
+  Rect back;      // the header row: the leave target (whole row, EST-342)
+  Rect backKey;   // the shared Back key drawn inside the header row (S542 X4, R8)
+  Rect body;      // the rows' viewport: the clip rect and the scroll's limit
+  Rect hint;      // the floor reserve above the screen's last rows (no text drawn since X4)
 };
 
 constexpr NodeInfoLayout nodeInfoLayoutFor(const Layout& L) {
   NodeInfoLayout g;
   g.back = Rect{L.content.x, L.content.y, L.content.w, kHeadH};
+  g.backKey = Rect{(int16_t)(g.back.x + kStatusPadX),
+                   (int16_t)(g.back.y + (g.back.h - kNodeInfoBackH) / 2), kNodeInfoBackW,
+                   kNodeInfoBackH};
   g.hint = Rect{kRowPadX, (int16_t)(L.height - kNodeInfoHintH - kNodeInfoHintGap),
                 (int16_t)(L.width - 2 * kRowPadX), kNodeInfoHintH};
   const int16_t top = (int16_t)(g.back.bottom() + kNodeInfoBodyGap);

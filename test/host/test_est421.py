@@ -132,7 +132,7 @@ def main(argv):
     elif shell.find("om::cardkb::step(nowMs)") > gate:
         fail("the window must advance before the gate (found() is false meanwhile)")
     need(shell, "takeNotFoundNotice()", "the shell never takes the not-found notice")
-    need(shell, 'showToast("CardKB not found (switch off/on to retry)")',
+    need(shell, 'showToast("CardKB not found. Switch it off and on to retry.")',
          "the ticket's not-found toast is missing")
     need(maincpp, "static bool g_kbEnabled = om::cardkb::kDefaultEnabled;",
          "the OFF default moved")
@@ -141,7 +141,7 @@ def main(argv):
 
     boot = block(maincpp, "EST-412: the Grove keyboard switch.", "EST-405: the screen auto-off")
     need(boot, "cardkb::begin()", "a saved ON no longer enables the keyboard")
-    need(boot, 'showToast("Grove power failed")', "an expander failure is not said out loud")
+    need(boot, 'showToast("Grove power failed.")', "an expander failure is not said out loud")
     # EST-422: the switch asks first; the ON/OFF work (and so begin()/end()) moved into the one apply.
     toggle = block(maincpp, "case A_GroveKeyboard:", "case A_Sound:")
     need(toggle, "askToggle(A_GroveKeyboard", "the switch does not ask in the shared sheet")

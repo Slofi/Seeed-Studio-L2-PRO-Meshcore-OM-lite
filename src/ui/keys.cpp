@@ -20,10 +20,15 @@ void drawSmallKey(lgfx::LovyanGFX* d, const Rect& r, const char* text, bool stro
   d->drawString(text, r.x + r.w / 2, r.y + r.h / 2);
 }
 
-void drawSheetBackKey(lgfx::LovyanGFX* d, const Rect& r, const char* label) {
+void drawBackKey(lgfx::LovyanGFX* d, const Rect& r) {
+  // S542 X4 (R8): the one Back key — kPanel2 plate, kLine edge, a gold left chevron and the word
+  // "Back". Every page (Settings, Nodes Info, RPTR pages and both map pickers) calls this one.
   d->fillRoundRect(r.x, r.y, r.w, r.h, kRadiusSm, kPanel2);
   d->drawRoundRect(r.x, r.y, r.w, r.h, kRadiusSm, kLine);
-  drawTextLeft(d, FontRole::MonoMeta, kInk, kPanel2, r.x + 8, r.y + r.h / 2, label);
+  const int cy = r.y + r.h / 2;
+  d->drawLine((int16_t)(r.x + 7), (int16_t)(cy - 3), (int16_t)(r.x + 4), (int16_t)cy, kAcc);
+  d->drawLine((int16_t)(r.x + 4), (int16_t)cy, (int16_t)(r.x + 7), (int16_t)(cy + 3), kAcc);
+  drawTextLeft(d, FontRole::SansTab, kDim, kPanel2, r.x + 12, cy + 1, kBackLabel);
 }
 
 void drawActionKey(lgfx::LovyanGFX* d, const Rect& r, const char* label, bool danger) {

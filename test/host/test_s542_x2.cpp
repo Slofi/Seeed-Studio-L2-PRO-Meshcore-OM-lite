@@ -475,7 +475,8 @@ static void testResetPathSource() {
   CHECK(!contains(tap, "om::meshNodeResetPath("));
   const std::string done = block(nodes, "void resetPathConfirmed(const char* name)", "\nuint32_t seenSignature()");
   CHECK(contains(done, "om::meshNodeResetPath(name);"));
-  CHECK(contains(done, "showToast(\"Path reset\");"));
+  // S542 X4 (R10): the toast is one sentence with a full stop.
+  CHECK(contains(done, "showToast(\"Path reset.\");"));
   CHECK(!contains(done, "askConfirm"));
 
   const std::string mainSrc = codeOnly(readFile("../../src/main.cpp"));

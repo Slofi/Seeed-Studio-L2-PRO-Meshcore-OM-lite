@@ -18,7 +18,7 @@ struct MapPickView {
   bool gps = false;           // "Use my GPS position" is live
   bool action = false;        // the Save/Apply key is live
   const char* actionLabel = "Apply";
-  const char* backLabel = "< back";
+  // S542 X4 (R8): the back key is always the shared Back key (ui/keys.cpp), never a per-picker word.
 };
 
 // Draws the picker INSIDE an open omFrame (screen_rptr does its own frame). mapRender() is called

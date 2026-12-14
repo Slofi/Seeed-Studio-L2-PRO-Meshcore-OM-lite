@@ -202,7 +202,7 @@ def main():
     need(confirm_sheet_cpp, 'strncat(buf, "...",', "the cut tail says so")
 
     # ---- EST-398 #10: one shared file --------------------------------------------------------
-    for fn in ("void drawSmallKey(", "void drawSheetBackKey(", "void drawActionKey(",
+    for fn in ("void drawSmallKey(", "void drawBackKey(", "void drawActionKey(",
                "EditorKeyHit editorKeyAt("):
         if count(keys_cpp, fn) != 1:
             fail(f"keys.cpp must define {fn!r} exactly once")
@@ -211,7 +211,7 @@ def main():
         for old in ("void smallKey(", "void drawBack(", "void drawButton(", "drawPickAction"):
             forbid(text, old, f"{name} keeps a private copy")
         need(text, "drawSmallKey(", f"{name} asks the shared small key")
-        need(text, "drawSheetBackKey(", f"{name} asks the shared back key")
+        need(text, "drawBackKey(", f"{name} asks the shared back key")
         need(text, "drawActionKey(", f"{name} asks the shared action key")
     need(screen_settings_h, "using SettingsKeyHit = EditorKeyHit;", "one key-hit struct")
     need(screen_rptr_h, "using RptrKeyHit = EditorKeyHit;", "one key-hit struct")
@@ -240,7 +240,8 @@ def main():
     need(node_info_layout_h, "constexpr int nodeInfoMaxScroll(", "the scroll limit")
     need(node_info_h, "inline int nodeInfoLineCount(", "the cheap line counter")
     need(screen_node_info_cpp, "setClipRect(g.body.x", "the rows are clipped")
-    need(screen_node_info_cpp, "g.hint.y + g.hint.h / 2", "the hint's own line")
+    # S542 X4 (R8): the header draws the one shared Back key instead of the old floor hint text.
+    need(screen_node_info_cpp, "drawBackKey(d, g.backKey)", "the header's shared Back key")
     forbid(screen_node_info_cpp, "const int16_t rowH = 20", "the literal row height")
     forbid(screen_node_info_cpp, "L.height - 10", "the literal hint baseline")
     # EST-411: the Info page's state and drawing glue moved with the Nodes tab.

@@ -65,14 +65,8 @@ void drawSelectorChevron(lgfx::LovyanGFX* d, int x, int cy, uint16_t col, bool u
   }
 }
 
-void drawBackKey(lgfx::LovyanGFX* d, const Rect& r) {
-  d->fillRoundRect(r.x, r.y, r.w, r.h, kRadiusSm, kPanel2);
-  d->drawRoundRect(r.x, r.y, r.w, r.h, kRadiusSm, kLine);
-  const int cy = r.y + r.h / 2;
-  d->drawLine((int16_t)(r.x + 7), (int16_t)(cy - 3), (int16_t)(r.x + 4), (int16_t)cy, kAcc);
-  d->drawLine((int16_t)(r.x + 4), (int16_t)cy, (int16_t)(r.x + 7), (int16_t)(cy + 3), kAcc);
-  drawTextLeft(d, FontRole::SansTab, kDim, kPanel2, r.x + 12, cy + 1, "Back");
-}
+// S542 X4 (R8): drawBackKey() moved to ui/keys.cpp so Settings, Nodes Info, RPTR pages and both
+// map pickers draw the exact same Back key.
 
 // EST-363: the title row's commit action, drawn like the keyboard's OK key (gold when there is
 // something to commit, dim when there is not). It sits outside the scrolling body, so it is always

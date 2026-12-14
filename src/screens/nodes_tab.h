@@ -103,7 +103,12 @@ bool searchKbOpen();        // the keyboard sheet is up (the shell routes CardKB
 void searchChar(char c);    // one character from the sheet or the CardKB
 void searchBackspace();     // one whole code point, as the sheet's Del does
 void searchConfirm();       // the sheet's Done: close the sheet, keep the filter
-void searchClose();         // Esc / the sheet's Back: one layer up, never an undo
+void searchClose();         // Esc: close the sheet, keep the filter (one meaning, S542 X4 R9)
+// S542 X4 (R9): the accent long-press in the search field (keyboardAccents(NodeSearch) is true).
+bool searchAccentArm(int x, int y, int* row, int* col, uint32_t* cp);
+void searchAccentPreview(int row, int col, uint32_t cp);
+bool searchAccentCommit(uint32_t cp);   // append the UTF-8 letter, spend shift, redraw
+void searchAccentClear();
 
 }  // namespace nodes_tab
 }  // namespace om

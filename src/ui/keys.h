@@ -21,8 +21,10 @@ namespace ui {
 void drawSmallKey(lgfx::LovyanGFX* d, const Rect& r, const char* text, bool strong,
                   bool danger = false);
 
-// The "< back" / "< list" key over a page or the map: a kPanel2 plate with the label 8 px in.
-void drawSheetBackKey(lgfx::LovyanGFX* d, const Rect& r, const char* label);
+// S542 X4 (R8): ONE Back key for leaving a page, the map pickers and the Nodes Info header. The
+// label and the left chevron are part of this one drawing, so every page says the same word.
+constexpr const char* kBackLabel = "Back";
+void drawBackKey(lgfx::LovyanGFX* d, const Rect& r);
 
 // A page's one action key (Apply, Send, Log in, Cancel, Confirm). `danger` is the red form the RPTR
 // confirmation uses; the map picker's Apply is the same key without it.

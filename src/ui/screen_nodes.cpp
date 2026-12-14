@@ -179,6 +179,11 @@ void drawSearchSheet(lgfx::LovyanGFX* d, const NodesView& v) {
       drawKeyCap(d, g.keys[r][c], defs[c], v.searchShift, v.searchCaps);
     }
   }
+  // S542 X4 (R9): the accent long-press bubble, the same widget the Chat/Settings/RPTR sheets use.
+  if (v.searchAccentCp != 0 && v.searchAccentRow >= 0 && v.searchAccentRow < 4 &&
+      v.searchAccentCol >= 0 && v.searchAccentCol < 10) {
+    drawAccentBubble(d, g.keys[v.searchAccentRow][v.searchAccentCol], v.searchAccentCp);
+  }
 }
 
 }  // namespace

@@ -16,7 +16,7 @@ namespace om {
 namespace ui {
 namespace {
 
-// EST-400: nothing here any more. drawSmallKey / drawSheetBackKey / drawActionKey are ui/keys.cpp,
+// EST-400: nothing here any more. drawSmallKey / drawBackKey / drawActionKey are ui/keys.cpp,
 // the one copy the RPTR page draws too; this file used to carry byte-identical versions of all three
 // (and a comment explaining that the copy was deliberate, which is what EST-384 was avoiding).
 
@@ -31,11 +31,11 @@ void drawMapPick(lgfx::LovyanGFX* d, const MapPickView& v) {
     drawEmptyState(d, m.empty, "Map pack not open.",
                    "The card needs /maps/slo/tiles.pack.");
   }
-  drawSheetBackKey(d, m.back, v.backLabel);
+  drawBackKey(d, m.back);
   drawSmallKey(d, m.zoomIn, "+", false);
   drawSmallKey(d, m.zoomOut, "-", false);
-  // EST-394: the zoom label owns its own rectangle now, UNDER the back key (rptr_layout.cpp), so the
-  // wide "Cancel" of the Settings picker can never crowd it. Same MonoMeta face and kDim ink as before.
+  // EST-394: the zoom label owns its own rectangle now, UNDER the back key (rptr_layout.cpp), so no
+  // back-key width can crowd it. Same MonoMeta face and kDim ink as before.
   if (v.hint[0]) {
     drawTextEllipsis(d, FontRole::MonoMeta, kDim, kMapBg, m.hint.x,
                      (int16_t)(m.hint.y + m.hint.h / 2), m.hint.w, v.hint);

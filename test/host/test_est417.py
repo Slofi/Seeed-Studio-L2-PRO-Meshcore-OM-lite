@@ -106,7 +106,7 @@ def main(argv):
         forbid(lost, word, "the disconnect must not change the switch or power up again")
     step = block(maincpp, "static void cardKbStep(uint32_t nowMs)", "void loop()")
     need(step, "takeLostNotice()", "the shell never takes the lost notice")
-    need(step, 'showToast("Keyboard disconnected")', "the disconnect toast is missing")
+    need(step, 'showToast("Keyboard disconnected.")', "the disconnect toast is missing")
     notice = maincpp.find("takeLostNotice()")
     gate = maincpp.find("shouldPoll(g_kbEnabled, om::cardkb::found())")
     if notice < 0 or gate < 0 or notice > gate:

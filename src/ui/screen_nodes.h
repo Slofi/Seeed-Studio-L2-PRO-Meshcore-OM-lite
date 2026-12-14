@@ -41,6 +41,10 @@ struct NodesView {
   bool searchNums = false;  // the sheet's 123 page
   bool searchShift = false;   // upper case (Once or Lock)
   bool searchCaps = false;    // S541: Lock
+  // S542 X4 (R9): the accent long-press bubble (row/col on the sheet, code point), -1/0 when off.
+  int searchAccentRow = -1;
+  int searchAccentCol = -1;
+  uint32_t searchAccentCp = 0;
   const char* query = "";
   // EST-342: the long-press sheet. A menu (rows built by nodeMenuRows) or a trace result; nullptr
   // and no trace means the sheet is closed. The shell fills these from the contact table.

@@ -237,6 +237,15 @@ static int g_accentRow = -1;
 static int g_accentCol = -1;
 static uint32_t g_accentCp = 0;        // the letter the bubble shows and the release enters
 static bool g_accentPreview = false;   // the hold passed the threshold: the bubble is up
+// S542 X4 (R9): the same accent hold for the RPTR editor and the Nodes search (the fields where
+// keyboardAccents() is true). RPTR's sheet owns its row/col/cp preview; the Nodes search keeps the
+// four values here because the shell builds its view.
+static bool g_rptrAccentArmed = false;
+static bool g_nodeAccentArmed = false;
+static int g_nodeAccentRow = -1;
+static int g_nodeAccentCol = -1;
+static uint32_t g_nodeAccentCp = 0;
+static bool g_nodeAccentPreview = false;
 // The emoji page replaces the four key rows while it is open. Its own scroll follows the finger.
 static int g_emojiGroup = 0;      // faces / hands / hearts / objects / symbols
 static int g_emojiScroll = 0;     // the selected group's grid scroll, px
@@ -1477,11 +1486,11 @@ static void chatAdvertSend(bool flood) {
   const int r = om::meshSendAdvert(flood);
   char msg[48];
   if (r == 0) {
-    snprintf(msg, sizeof(msg), "%s", flood ? "Advert sent (flood)" : "Advert sent (nearby)");
+    snprintf(msg, sizeof(msg), "%s", flood ? "Advert sent (flood)." : "Advert sent (nearby).");
   } else if (r > 0) {
-    snprintf(msg, sizeof(msg), "Advert already sent, wait %ds", r);
+    snprintf(msg, sizeof(msg), "Advert already sent. Wait %ds.", r);
   } else {
-    snprintf(msg, sizeof(msg), "Advert not sent");
+    snprintf(msg, sizeof(msg), "Advert not sent.");
   }
   showToast(msg);
 }
@@ -1563,7 +1572,9 @@ static void handleChatTap(int x, int y) {
       g_pathWinOpen = false;
       break;
     case om::ui::ChatHit::Field:
-      g_kb.openSheet();   // always on the letters page, shift off (EST-346)
+      // S542 X4 (R9): tapping the draft line while the sheet is open must not reset its page/shift;
+      // openSheet() (letters page, shift off) is only for the closed compose row.
+      if (!g_kb.open) g_kb.openSheet();
       break;
     case om::ui::ChatHit::Key:
       chatKey(hit);
@@ -1878,11 +1889,11 @@ static bool applyManualTime() {
                                             g_setTime.hour, g_setTime.minute, 0, epoch);
   if (!made || !om::saneEpoch(epoch) ||
       !om::timeKeeper().setFromSource(epoch, om::TimeSource::Manual, millis() / 1000)) {
-    showToast("Time not set");
+    showToast("Time not set.");
     return false;
   }
   saveTimeFloor();
-  showToast("Time set");
+  showToast("Time set.");
   return true;
 }
 
@@ -2273,7 +2284,8 @@ static void buildSettingsRows() {
     case SetPage::ScopeEdit: {
       snprintf(g_setTitle, sizeof(g_setTitle), "Region name");
       g_setEditor = om::ui::SettingsEditor::Region;
-      g_setOkLabel = "Set";
+      // S542 X4 (R9): the shared commit key says OK for every Settings editor; only Wi-Fi's
+      // destination names its verb ("Connect"), set on the WifiPass page below.
       snprintf(g_setEditText, sizeof(g_setEditText), "%s", g_editBuf);
       break;
     }
@@ -2292,7 +2304,6 @@ static void buildSettingsRows() {
     case SetPage::ChanKey: {
       snprintf(g_setTitle, sizeof(g_setTitle), "Channel key");
       g_setEditor = om::ui::SettingsEditor::Base64;
-      g_setOkLabel = "Join";
       snprintf(g_setEditText, sizeof(g_setEditText), "%s", g_keyText);
       break;
     }
@@ -2746,7 +2757,7 @@ static void ownPickTap(int x, int y) {
       return;
     case om::ui::RptrMapPickHit::UseGps:
       if (!g_gps.valid) {
-        showToast("No GPS fix yet");
+        showToast("No GPS fix yet.");
         return;
       }
       om::mapSetView(g_gps.lat, g_gps.lon, g_ownPickZoom);
@@ -2778,7 +2789,6 @@ static void drawOwnPick() {
   v.gps = g_gps.valid;
   v.action = true;
   v.actionLabel = "Save";
-  v.backLabel = "Cancel";
   om::ui::StatusModel st;
   buildStatus(st);
   om::ui::drawMapPickScreen(v, st);
@@ -2853,7 +2863,7 @@ static void handleSettingsRow(uint16_t id) {
     }
     case A_WifiScan:
       if (!om::wifiIsEnabled()) {
-        showToast("Wi-Fi is off");
+        showToast("Wi-Fi is off.");
       } else {
         om::wifiStartScan();
       }
@@ -2866,7 +2876,7 @@ static void handleSettingsRow(uint16_t id) {
     }
     case A_BtNewPin: {
       const uint32_t pin = om::bleNewPin();
-      showToast(pin != 0 ? "New PIN saved" : "New PIN failed");
+      showToast(pin != 0 ? "New PIN saved." : "New PIN failed.");
       break;
     }
     // EST-412: the Grove keyboard switch. EST-422: it asks first, because switching it on powers the
@@ -2899,7 +2909,7 @@ static void handleSettingsRow(uint16_t id) {
 
     case A_MapRecentre:
       om::mapSetView(46.0569, 14.5058, 13);
-      showToast("Map recentred");
+      showToast("Map recentred.");
       break;
     case A_MapClear:
       // S542 X1 (R3): clearing the picked marker destroys a choice, so it asks in the one sheet.
@@ -2988,7 +2998,7 @@ static void handleSettingsRow(uint16_t id) {
       om::sounds::choice(ev) = (uint8_t)g_setSoundPending;
       om::sounds::save();
       setBack();                    // the picker's opener: Sound, or the Chat page it came from
-      showToast("Sound saved");
+      showToast("Sound saved.");
       break;
     }
 
@@ -3009,9 +3019,10 @@ static void handleSettingsRow(uint16_t id) {
       if (slot >= 0) {
         om::meshLinkReloadChannels();
         openChannelPage(slot);
+        showToast("Channel joined.");
         return;
       }
-      showToast("Channel table is full");
+      showToast("Channel table is full.");
       break;
     }
 
@@ -3035,10 +3046,10 @@ static void handleSettingsRow(uint16_t id) {
       setGo(SetPage::ChanScope);
       break;
     case A_ScopeDefault:
-      if (!om::mcChannelSetScope(g_chanPage, "")) showToast("Scope not saved");
+      if (!om::mcChannelSetScope(g_chanPage, "")) showToast("Scope not saved.");
       break;
     case A_ScopeNone:
-      if (!om::mcChannelSetScope(g_chanPage, om::ui::kScopeNone)) showToast("Scope not saved");
+      if (!om::mcChannelSetScope(g_chanPage, om::ui::kScopeNone)) showToast("Scope not saved.");
       break;
     case A_ScopeRegion: {
       // The row is the field: tapping it always opens the keyboard, on the current name when there is
@@ -3086,11 +3097,11 @@ static void handleSettingsRow(uint16_t id) {
         if (n != nullptr) {
           const int saved = om::wifiSavedIndexFor(n->ssid);
           if (saved >= 0) {
-            if (om::wifiConnectSaved(saved)) showToast("Wi-Fi: connecting");
-            else showToast("Wi-Fi: not started");
+            if (om::wifiConnectSaved(saved)) showToast("Connecting to Wi-Fi.");
+            else showToast("Could not start Wi-Fi.");
           } else if (!n->secured) {
-            if (om::wifiConnect(n->ssid, "")) showToast("Wi-Fi: connecting");
-            else showToast("Wi-Fi: not started");
+            if (om::wifiConnect(n->ssid, "")) showToast("Connecting to Wi-Fi.");
+            else showToast("Could not start Wi-Fi.");
           } else {
             snprintf(g_wifiPassSsid, sizeof(g_wifiPassSsid), "%s", n->ssid);
             setGo(SetPage::WifiPass);
@@ -3131,7 +3142,7 @@ static void handleSettingsRow(uint16_t id) {
         const int choice = (int)(id - A_IdleTimeBase);
         const bool saved = g_idlePrefs.setTimeIndex(choice);
         g_idle.setTimeoutIndex(choice, millis());
-        if (!saved) showToast("Auto-off time not saved");
+        if (!saved) showToast("Auto-off time not saved.");
         Serial.printf("[idle] auto-off after %s\n", g_idle.timeLabel());
       }
       break;
@@ -3220,13 +3231,13 @@ static void settingsEditorOk() {
   if (g_setPage == SetPage::WifiPass) {
     char ssid[om::wifi::kSsidBytes + 1];
     snprintf(ssid, sizeof(ssid), "%s", g_wifiPassSsid);
-    const char* toast = "Wi-Fi: not started";
+    const char* toast = "Could not start Wi-Fi.";
     if (!om::wifiIsEnabled()) {
-      toast = "Wi-Fi is off";
+      toast = "Wi-Fi is off.";
     } else if (ssid[0] == 0) {
-      toast = "No network chosen";
+      toast = "No network chosen.";
     } else if (om::wifiConnect(ssid, g_editBuf)) {
-      toast = "Wi-Fi: connecting";
+      toast = "Connecting to Wi-Fi.";
     }
     // The passphrase is never needed by the screen after this point; the saved copy is what
     // auto-connect uses. Wipe both the working buffer and the display copy, then leave the sheet
@@ -3252,13 +3263,13 @@ static void settingsEditorOk() {
     // and leaves the sheet open on what was typed.
     if (g_chanPage < 0 || g_chanPage >= om::mcChannelCount()) {
       setBack();                    // the channel went away while the sheet was open
-      showToast("No such channel");
+      showToast("No such channel.");
       return;
     }
     if (g_editBuf[0] == 0) {
       const bool saved = om::mcChannelSetScope(g_chanPage, "");
       if (saved) setBack();
-      showToast(saved ? "Scope cleared" : "Scope not saved");
+      showToast(saved ? "Scope cleared." : "Scope not saved.");
       drawSettings();
       return;
     }
@@ -3266,12 +3277,12 @@ static void settingsEditorOk() {
     if (om::ui::scopeNameCanonical(g_editBuf, name, sizeof(name)) > 0) {
       if (om::mcChannelSetScope(g_chanPage, name)) {
         setBack();
-        showToast("Scope set");
+        showToast("Scope set.");
       } else {
-        showToast("Scope not saved");    // the sheet stays open on what was typed
+        showToast("Scope not saved.");    // the sheet stays open on what was typed
       }
     } else {
-      showToast("Not a region name");
+      showToast("Not a region name.");
     }
     drawSettings();
     return;
@@ -3294,9 +3305,9 @@ static void settingsEditorOk() {
           refreshChats();
           g_chanPage = slot;
           setGo(SetPage::Channel);
-          showToast("Channel added");
+          showToast("Channel added.");
         } else {
-          showToast("Channel not added");
+          showToast("Channel not added.");
           setBack();                // back to Add channel, where the kind was chosen
         }
       }
@@ -3304,7 +3315,7 @@ static void settingsEditorOk() {
       om::mcChannelSetName(g_editCh, g_editBuf);
       g_chanPage = g_editCh;
       setBack();                    // EST-350: back to the Channel page
-      showToast("Channel renamed");
+      showToast("Channel renamed.");
     }
     drawSettings();
     return;
@@ -3317,9 +3328,9 @@ static void settingsEditorOk() {
       refreshChats();
       g_chanPage = slot;
       setGo(SetPage::Channel);
-      showToast("Channel joined");
+      showToast("Channel joined.");
     } else {
-      showToast("That key is not a 16-byte base64 key");
+      showToast("That key is not a 16-byte base64 key.");
     }
     drawSettings();
     return;
@@ -3335,11 +3346,11 @@ static void settingsClearChannelMessages() {
   if (ch < 0 || ch >= om::mcChannelCount()) return;
   const int r = om::meshChatClear(ch);
   if (r == 2) {
-    showToast("Could not clear the card copy");
+    showToast("Could not clear the card copy.");
   } else if (r < 0) {
-    showToast("No such channel");
+    showToast("No such channel.");
   } else {
-    showToast("Messages cleared");
+    showToast("Messages cleared.");
     g_chatShown[ch] = ChatShown{};
     if (g_viewChat == ch) {
       g_viewCount = 0;
@@ -3367,34 +3378,34 @@ static void applyConfirmed(om::ui::ConfirmKind kind, int arg, bool on, const cha
       if (arg == om::ui::kRadioCustomPreset) {
         if (g_radio.setRadio(g_custom.freqKhz, g_custom.bwHz, g_custom.sf, g_custom.cr)) {
           g_custom = g_radio.prefs();
-          showToast("Radio preset saved");
+          showToast("Radio preset saved.");
         } else {
-          showToast("Preset refused");
+          showToast("Preset refused.");
         }
       } else if (g_radio.setPreset(arg)) {
         g_custom = g_radio.prefs();
-        showToast("Radio preset saved");
+        showToast("Radio preset saved.");
       } else {
-        showToast("Preset refused");
+        showToast("Preset refused.");
       }
       break;
     case om::ui::ConfirmKind::TxPower:
       g_radio.setTx((int8_t)om::ui::clampTxPower(arg));
       break;
     case om::ui::ConfirmKind::PathHash:
-      if (om::meshPathHashSet((uint8_t)arg)) showToast("Path hash saved");
-      else showToast("Path hash refused");
+      if (om::meshPathHashSet((uint8_t)arg)) showToast("Path hash saved.");
+      else showToast("Path hash refused.");
       break;
     case om::ui::ConfirmKind::NodeName:
       om::meshNodeNameSet(value);
-      showToast("Name saved");
+      showToast("Name saved.");
       setBack();                    // EST-350: back to the Node page, not to General
       break;
     case om::ui::ConfirmKind::ChannelDelete:
       om::mcChannelRemove(arg);
       om::meshLinkReloadChannels();
       refreshChats();
-      showToast("Channel removed");
+      showToast("Channel removed.");
       if (g_setPage == SetPage::Channel) {
         setBack();                  // whichever page the channel was opened from
       } else {
@@ -3405,7 +3416,7 @@ static void applyConfirmed(om::ui::ConfirmKind kind, int arg, bool on, const cha
       break;
     case om::ui::ConfirmKind::WifiForget:
       om::wifiForget(arg);
-      showToast("Network forgotten");
+      showToast("Network forgotten.");
       break;
     case om::ui::ConfirmKind::RepeaterForget: {
       om::rptrForget(value);
@@ -3414,7 +3425,7 @@ static void applyConfirmed(om::ui::ConfirmKind kind, int arg, bool on, const cha
         om::rptrLogout();
         om::rptr_tab::clearSession();
       }
-      showToast("Repeater forgotten");
+      showToast("Repeater forgotten.");
       break;
     }
     case om::ui::ConfirmKind::WifiSwitch:
@@ -3429,10 +3440,10 @@ static void applyConfirmed(om::ui::ConfirmKind kind, int arg, bool on, const cha
     case om::ui::ConfirmKind::KeyboardSwitch: {
       g_kbEnabled = on;
       const bool saved = mapLayerPrefWrite(nullptr, "grovekb", g_kbEnabled);
-      if (!saved) showToast("Keyboard setting not saved");
+      if (!saved) showToast("Keyboard setting not saved.");
       Serial.printf("[kb] switch %s (saved=%d)\n", g_kbEnabled ? "on" : "off", saved ? 1 : 0);
       if (g_kbEnabled) {
-        if (!om::cardkb::begin()) showToast("Grove power failed");
+        if (!om::cardkb::begin()) showToast("Grove power failed.");
       } else {
         om::cardkb::end();
       }
@@ -3441,11 +3452,11 @@ static void applyConfirmed(om::ui::ConfirmKind kind, int arg, bool on, const cha
     case om::ui::ConfirmKind::Position:
       // 0 is GPS, 1 the point picked on the map (still in g_ownPickLatE6/g_ownPickLonE6).
       if (arg == 0) {
-        if (om::posSelectGps()) showToast("Position: GPS");
+        if (om::posSelectGps()) showToast("Position set to GPS.");
       } else if (om::posSelectFixed((double)g_ownPickLatE6 / 1e6, (double)g_ownPickLonE6 / 1e6)) {
-        showToast("Fixed position saved");
+        showToast("Fixed position saved.");
       } else {
-        showToast("Position not saved");
+        showToast("Position not saved.");
       }
       g_ownPick = false;
       break;
@@ -3455,7 +3466,7 @@ static void applyConfirmed(om::ui::ConfirmKind kind, int arg, bool on, const cha
     case om::ui::ConfirmKind::ClearMarker:
       // The Map screen is not visible from Settings, so the toast is the one feedback.
       om::mapClearMarker();
-      showToast("Marker cleared");
+      showToast("Marker cleared.");
       break;
     case om::ui::ConfirmKind::RemoveContact:
       // Nodes owns the contact list and the node sheet; it closes the sheet and shows "Contact removed".
@@ -3485,7 +3496,7 @@ static void applyConfirmed(om::ui::ConfirmKind kind, int arg, bool on, const cha
         case A_IdleAutoOff: {
           const bool saved = g_idlePrefs.setEnabled(on);
           g_idle.setEnabled(on, millis());
-          if (!saved) showToast("Auto-off setting not saved");
+          if (!saved) showToast("Auto-off setting not saved.");
           Serial.printf("[idle] screen auto-off %s, %s\n", on ? "on" : "off", g_idle.timeLabel());
           break;
         }
@@ -3554,6 +3565,43 @@ static void confirmAnswer(om::ui::ConfirmSheetHit hit) {
     Serial.println("[set] confirm: cancelled");
   }
   redrawCurrentScreen();
+}
+
+// S542 X4 (R8): a press outside a Settings dropdown/choice/keyboard sheet is Cancel on the PRESS
+// and spends the whole gesture (EST-339), the same rule the Chat overlays and Nodes sheet follow.
+// The title row's Back key and title action stay ordinary keys (Back IS the same cancel).
+static bool settingsOverlayPressAway(int x, int y) {
+  if (!g_settings || g_ownPick) return false;
+  if (!g_setSelOpen && !g_posChoice && g_setEditor == om::ui::SettingsEditor::None) return false;
+  buildSettingsRows();
+  const om::ui::SettingsView v = settingsView();
+  if (g_setSelOpen) {
+    const om::ui::SettingsLayout L = om::ui::settingsLayoutFor(
+        om::ui::kScreenW, om::ui::kScreenH, v.subPage, v.selector, v.titleAction[0] != 0);
+    if (!om::ui::settingsOutsidePanel(L.selPanel, x, y)) return false;
+    g_setSelOpen = false;
+    drawSettings();
+    Serial.printf("[tap] %d,%d away from the settings selector: closed, gesture spent\n", x, y);
+    return true;
+  }
+  if (g_posChoice) {
+    const om::ui::SettingsChoiceLayout c = om::ui::settingsPositionChoice(v);
+    if (!om::ui::settingsOutsidePanel(c.panel, x, y)) return false;
+    g_posChoice = false;
+    drawSettings();
+    Serial.printf("[tap] %d,%d away from the position choice: cancelled, gesture spent\n", x, y);
+    return true;
+  }
+  if (g_setEditor != om::ui::SettingsEditor::None) {
+    const om::ui::ChatLayout kg = om::ui::chatLayoutFor(
+        om::ui::l2(), true, false, g_setEditNums, false, settingsEditField());
+    if (!om::ui::chatSheetClosesAt(kg, x, y)) return false;
+    if (om::ui::settingsBackHit(v, x, y) || om::ui::settingsTitleActionHit(v, x, y)) return false;
+    settingsBack();
+    Serial.printf("[tap] %d,%d away from the settings keyboard: cancelled, gesture spent\n", x, y);
+    return true;
+  }
+  return false;
 }
 
 // A tap on a settings page. All rectangles come from the view the drawing used.
@@ -3957,7 +4005,7 @@ void setup() {
     g_kbEnabled = om::cardkb::enabledFromNvs(present, saved);
     Serial.printf("[kb] switch %s (%s)\n", g_kbEnabled ? "on" : "off",
                   present ? "saved" : "default");
-    if (g_kbEnabled && !om::cardkb::begin()) showToast("Grove power failed");
+    if (g_kbEnabled && !om::cardkb::begin()) showToast("Grove power failed.");
   }
   bootStep("kb");
   // EST-405: the screen auto-off switch and time. DEFAULT OFF and 1 min; a missing key writes
@@ -4770,8 +4818,8 @@ static void cardKbKey(uint8_t code) {
     switch (k.action) {
       case om::cardkb::Action::Char:      om::nodes_tab::searchChar(k.ch); break;
       case om::cardkb::Action::Backspace: om::nodes_tab::searchBackspace(); break;
-      case om::cardkb::Action::Enter:     om::nodes_tab::searchConfirm(); break;
-      case om::cardkb::Action::Esc:       om::nodes_tab::searchClose(); break;
+      case om::cardkb::Action::Enter:     om::nodes_tab::searchConfirm(); break;   // sheet's Done
+      case om::cardkb::Action::Esc:       om::nodes_tab::searchClose(); break;     // close the sheet
       default:                            break;
     }
     return;   // the tab drew its own frame through drawHome()
@@ -4785,10 +4833,10 @@ static void cardKbKey(uint8_t code) {
         om::ui::composeBackspace(settingsEditBuf());
         break;
       case om::cardkb::Action::Enter:
-        settingsEditorOk();                   // the sheet's OK / Join / Connect
+        settingsEditorOk();                   // the sheet's commit key (OK / Connect)
         return;                               // it drew its own frame
       case om::cardkb::Action::Esc:
-        settingsBack();                       // the page's own Back
+        settingsBack();                       // the sheet's close/back
         return;
       default:
         break;
@@ -4821,10 +4869,12 @@ static void cardKbStep(uint32_t nowMs) {
   // EST-417 rule 8: the keyboard was pulled out. The driver has already logged once, closed the bus
   // and dropped Grove power; all that is left is the short toast. Checked before the gate, because
   // found() is false by now. The switch stays ON: off and on again probes.
-  if (om::cardkb::takeLostNotice()) showToast("Keyboard disconnected");
+  if (om::cardkb::takeLostNotice()) showToast("Keyboard disconnected.");
   // EST-421: the window ran out with no answer. The driver has already dropped the rail; this is the
   // ticket's toast. Switching the keyboard off and on again opens a fresh window.
-  if (om::cardkb::takeNotFoundNotice()) showToast("CardKB not found (switch off/on to retry)");
+  if (om::cardkb::takeNotFoundNotice()) {
+    showToast("CardKB not found. Switch it off and on to retry.");
+  }
   if (!om::cardkb::shouldPoll(g_kbEnabled, om::cardkb::found())) return;
   const int code = om::cardkb::poll(nowMs);
   if (code > 0) cardKbKey((uint8_t)code);
@@ -4859,13 +4909,13 @@ void loop() {
     if (hn != om::history::WriteNotice::None) {
       char text[64];
       if (hn == om::history::WriteNotice::CardErrorDropped) {
-        snprintf(text, sizeof(text), "History not saved: card error, %lu dropped",
+        snprintf(text, sizeof(text), "History not saved: card error, %lu dropped.",
                  (unsigned long)dropped);
       } else if (hn == om::history::WriteNotice::QueueFull) {
-        snprintf(text, sizeof(text), "History not saved: queue full, %lu dropped",
+        snprintf(text, sizeof(text), "History not saved: queue full, %lu dropped.",
                  (unsigned long)dropped);
       } else {
-        snprintf(text, sizeof(text), "History not saved: card error");
+        snprintf(text, sizeof(text), "History not saved: card error.");
       }
       Serial.printf("[hist] notice: %s\n", text);
       showToast(text);
@@ -5365,11 +5415,11 @@ void loop() {
       lastPing = st;
       char text[64] = "";
       if (st == om::MeshPingState::Replied) {
-        snprintf(text, sizeof(text), "Ping %s: %lu ms", name, (unsigned long)rtt);
+        snprintf(text, sizeof(text), "Ping %s: %lu ms.", name, (unsigned long)rtt);
       } else if (st == om::MeshPingState::Timeout) {
-        snprintf(text, sizeof(text), "Ping %s: no reply", name);
+        snprintf(text, sizeof(text), "Ping %s: no reply.", name);
       } else if (st == om::MeshPingState::Failed) {
-        snprintf(text, sizeof(text), "Ping: send failed");
+        snprintf(text, sizeof(text), "Ping send failed.");
       }
       if (text[0] && g_screenOn) showToast(text);
       if (text[0]) Serial.printf("[nodes] %s\n", text);
@@ -5397,10 +5447,10 @@ void loop() {
         if (tv.haveRtt) {
           om::nodes_tab::setTrace(tv, trace.node);
           if (g_tab == 0 && !g_settings && uiDrawOk) om::nodes_tab::draw();
-          else if (g_screenOn) showToast("Trace came back");
+          else if (g_screenOn) showToast("Trace came back.");
           Serial.printf("[nodes] trace: %d hop(s), %lu ms\n", tv.count, (unsigned long)tv.rttMs);
         } else if (g_screenOn) {
-          showToast("Trace: no data back");
+          showToast("Trace returned no data.");
         }
       }
     }
@@ -5489,6 +5539,10 @@ void loop() {
       const bool spent = g_spent;
       const bool accent = g_accentPreview;   // the hold's bubble: the release enters that letter
       const bool setAccent = g_setAccentPreview;   // the same hold on a Settings editor (EST-352)
+      const bool rptrAccent = g_rptrAccentArmed && om::rptr_tab::keyboardAccentActive();
+      const bool rptrAccentArmed = g_rptrAccentArmed;
+      const bool nodeAccent = g_nodeAccentArmed && g_nodeAccentPreview;
+      const bool nodeAccentArmed = g_nodeAccentArmed;
       g_dismiss.onRelease();
       g_spent = false;
       om::nodes_tab::holdRelease();
@@ -5496,28 +5550,39 @@ void loop() {
       g_keyHold.release();
       g_accentPreview = false;
       g_setAccentPreview = false;
+      g_rptrAccentArmed = false;
+      g_nodeAccentArmed = false;
+      g_nodeAccentPreview = false;
       if (!spent) {
         // EST-346: the release of a s/c/z hold enters the accented letter; it is not a tap, so the
-        // plain letter is never typed as well.
-        if (accent) {
+        // plain letter is never typed as well. S542 X4 (R9): RPTR and Nodes search use the same rule.
+        if (rptrAccent) {
+          om::rptr_tab::keyboardAccentCommit();
+        } else if (nodeAccent) {
+          om::nodes_tab::searchAccentCommit(g_nodeAccentCp);
+        } else if (accent) {
           chatAccentCommit();
           drawChat();
         } else if (setAccent) {
           if (settingsEditAppendAccent()) g_setEditShift.afterChar();   // S541
           drawSettings();
-        } else if (g_tap.tapAllowed((int)x, (int)y, g_drag, g_acted)) {
-          // EST-422: the ONE tap rule (ui/tap_rule.h). A gesture seen to end away from where it
-          // began is a flick and not a tap: nothing under the finger changes. (S498: a gesture seen
-          // only once IS a tap again, Filip's call.)
-          handleTap(g_sx, g_sy, false);
-        } else if (g_drag) {
-          // EST-S517-touch: a release dropped because the gesture became a drag used to print
-          // nothing at all. One short line, coordinates only (rule 9, never message text).
-          Serial.printf("[tap] %d,%d ignored: drag (%d sample(s), last %d,%d)\n", (int)g_sx,
-                        (int)g_sy, g_tap.samples, g_tap.lastX, g_tap.lastY);
-        } else if (!g_drag && !g_acted) {
-          Serial.printf("[tap] %d,%d ignored: %d sample(s), last %d,%d (flick, not a tap)\n",
-                        (int)g_sx, (int)g_sy, g_tap.samples, g_tap.lastX, g_tap.lastY);
+        } else {
+          if (rptrAccentArmed) om::rptr_tab::keyboardAccentReset();
+          if (nodeAccentArmed) om::nodes_tab::searchAccentClear();
+          if (g_tap.tapAllowed((int)x, (int)y, g_drag, g_acted)) {
+            // EST-422: the ONE tap rule (ui/tap_rule.h). A gesture seen to end away from where it
+            // began is a flick and not a tap: nothing under the finger changes. (S498: a gesture seen
+            // only once IS a tap again, Filip's call.)
+            handleTap(g_sx, g_sy, false);
+          } else if (g_drag) {
+            // EST-S517-touch: a release dropped because the gesture became a drag used to print
+            // nothing at all. One short line, coordinates only (rule 9, never message text).
+            Serial.printf("[tap] %d,%d ignored: drag (%d sample(s), last %d,%d)\n", (int)g_sx,
+                          (int)g_sy, g_tap.samples, g_tap.lastX, g_tap.lastY);
+          } else if (!g_drag && !g_acted) {
+            Serial.printf("[tap] %d,%d ignored: %d sample(s), last %d,%d (flick, not a tap)\n",
+                          (int)g_sx, (int)g_sy, g_tap.samples, g_tap.lastX, g_tap.lastY);
+          }
         }
         // EST-348/367: a pull PAST the oldest message the view holds asks the chat's own log for the
         // next older page. The clamp below then runs against the taller content; the scroll is
@@ -5628,6 +5693,11 @@ void loop() {
     g_accentCp = 0;
     g_setAccentPreview = false;
     g_setAccentCp = 0;
+    g_rptrAccentArmed = false;
+    om::rptr_tab::keyboardAccentReset();
+    g_nodeAccentArmed = false;
+    g_nodeAccentPreview = false;
+    om::nodes_tab::searchAccentClear();
     // EST-346: any touch while a toast is showing dismisses it and is CONSUMED, exactly like the press
     // that closes an overlay (EST-339): this press, its release and any drag of it do nothing else, and
     // only the NEXT new press acts. A toast that has already run out is not showing, so its touch is
@@ -5654,6 +5724,19 @@ void loop() {
         g_acted = true;
         redrawCurrentScreen();
       }
+    }
+    // S542 X4 (R8): Settings overlays and the RPTR keyboard sheet are Cancel on the PRESS and spend
+    // the whole gesture, the same rule the Chat overlays and the Nodes sheet follow (EST-339).
+    if (!g_spent && !g_ask.open && g_settings && settingsOverlayPressAway((int)x, (int)y)) {
+      g_spent = true;
+      g_drag = true;
+      g_acted = true;
+    }
+    if (!g_spent && !g_ask.open && !g_settings && g_tab == 3 &&
+        om::rptr_tab::closeSheetAwayFrom((int)x, (int)y)) {
+      g_spent = true;
+      g_drag = true;
+      g_acted = true;
     }
     // EST-342 / EST-411: a press that begins on a Nodes ROW arms the long-press rule; the test
     // and the timing live in screens/nodes_tab.cpp. A press on the confirm sheet never arms behind it.
@@ -5738,6 +5821,33 @@ void loop() {
         }
       }
     }
+    // S542 X4 (R9): the same accent hold for the RPTR editor and the Nodes search, only where
+    // keyboardAccents(field) is true. Both tabs own their field/shift/page state and return the
+    // s/c/z code point under the finger; the shared LongPress rule and pressed bubble are the same.
+    if (!g_spent && !g_ask.open && !g_settings && g_tab == 3 && om::rptr_tab::keyboardOpen()) {
+      int ar = -1, ac = -1;
+      uint32_t acp = 0;
+      if (om::rptr_tab::keyboardAccentArm((int)x, (int)y, &ar, &ac, &acp)) {
+        g_keyHold.press((int)x, (int)y, millis());
+        g_rptrAccentArmed = true;
+        Serial.printf("[rptr] accent armed: row %d col %d -> U+%04lX\n", ar, ac,
+                      (unsigned long)acp);
+      }
+    }
+    if (!g_spent && !g_ask.open && !g_settings && g_tab == 0 && om::nodes_tab::searchKbOpen()) {
+      int ar = -1, ac = -1;
+      uint32_t acp = 0;
+      if (om::nodes_tab::searchAccentArm((int)x, (int)y, &ar, &ac, &acp)) {
+        g_keyHold.press((int)x, (int)y, millis());
+        g_nodeAccentArmed = true;
+        g_nodeAccentPreview = false;
+        g_nodeAccentRow = ar;
+        g_nodeAccentCol = ac;
+        g_nodeAccentCp = acp;
+        Serial.printf("[nodes] accent armed: row %d col %d -> U+%04lX\n", ar, ac,
+                      (unsigned long)acp);
+      }
+    }
     // This panel lifts between samples during a drag, so a press that lands near the previous
     // release shortly after it is treated as the same gesture (pan), not a tap. EST-416: the press
     // itself must pan by NOTHING. It only becomes the new pan base, so a fast new swipe starts
@@ -5782,6 +5892,34 @@ void loop() {
           Serial.printf("[chat] accent preview U+%04lX\n", (unsigned long)g_accentCp);
           drawChat();           // the bubble, above the held key
         }
+      }
+    }
+    // S542 X4 (R9): the RPTR editor's and the Nodes search's accent preview.
+    if (!g_spent && !g_ask.open && !g_acted && g_rptrAccentArmed) {
+      if (g_drag) {
+        g_keyHold.reset();
+        om::rptr_tab::keyboardAccentReset();
+        g_rptrAccentArmed = false;
+      } else if (g_keyHold.update((int)x, (int)y, millis())) {
+        g_acted = true;
+        accentFired = true;
+        om::ui::pressDropPreview();
+        om::rptr_tab::keyboardAccentPreview();
+      }
+    }
+    if (!g_spent && !g_ask.open && !g_acted && g_nodeAccentArmed) {
+      if (g_drag) {
+        g_keyHold.reset();
+        g_nodeAccentArmed = false;
+        g_nodeAccentPreview = false;
+        om::nodes_tab::searchAccentClear();
+      } else if (g_keyHold.update((int)x, (int)y, millis())) {
+        g_acted = true;
+        accentFired = true;
+        g_nodeAccentPreview = true;
+        om::ui::pressDropPreview();
+        om::nodes_tab::searchAccentPreview(g_nodeAccentRow, g_nodeAccentCol, g_nodeAccentCp);
+        Serial.printf("[nodes] accent preview U+%04lX\n", (unsigned long)g_nodeAccentCp);
       }
     }
     if (!accentFired && !g_spent && !g_ask.open && !g_acted && om::nodes_tab::holdArmed()) {

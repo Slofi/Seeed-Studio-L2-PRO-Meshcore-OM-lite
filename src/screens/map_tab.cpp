@@ -945,7 +945,7 @@ bool tap(int x, int y) {
       // The marker set the hit test actually used: the drawn frame's when there is one.
       const ui::MapMarker& m = aimed ? s_aimFrame.markers[hit.marker] : model.markers[hit.marker];
       if (m.self) {
-        toast("Your position");
+        toast("Your position.");
         return true;
       }
       select(m.name);

@@ -74,6 +74,10 @@ static bool g_nodeSearch = false;      // the header row is a field
 static bool g_nodeSearchKb = false;    // the keyboard sheet is up
 static bool g_nodeSearchNums = false;  // the sheet's 123 page
 static om::ui::ShiftState g_nodeSearchShift;   // S541: the one shift rule
+// S542 X4 (R9): the accent long-press bubble for the search field (keyboardAccents(NodeSearch)).
+static int g_nodeSearchAccentRow = -1;
+static int g_nodeSearchAccentCol = -1;
+static uint32_t g_nodeSearchAccentCp = 0;
 static char g_nodeQuery[om::ui::kNodeSearchMaxBytes + 1] = "";   // what is typed, 31 bytes at most
 // refreshNodes()'s copy of the contact table (64 x 92 B): also PSRAM, never the loop stack.
 static om::MeshContact* g_contactScratch = nullptr;
@@ -282,6 +286,9 @@ static void buildNodesView(om::ui::NodesView& view) {
   view.searchNums = g_nodeSearchNums;
   view.searchShift = g_nodeSearchShift;
   view.searchCaps = g_nodeSearchShift.locked();
+  view.searchAccentRow = g_nodeSearchAccentRow;
+  view.searchAccentCol = g_nodeSearchAccentCol;
+  view.searchAccentCp = g_nodeSearchAccentCp;
   view.query = g_nodeQuery;
   if (g_nodeTraceOpen) {
     view.trace = &g_nodeTrace;
@@ -347,7 +354,7 @@ static void handleNodeAction(om::ui::NodeAction action, int node) {
     case om::ui::NodeAction::Ping: {
       const bool sent = om::meshNodePing(name);
       char text[64];
-      snprintf(text, sizeof(text), sent ? "Ping sent to %s" : "Ping %s: send failed", name);
+      snprintf(text, sizeof(text), sent ? "Ping sent to %s." : "Ping to %s failed.", name);
       closeNodeSheets();
       drawHome();
       showToast(text);
@@ -356,7 +363,7 @@ static void handleNodeAction(om::ui::NodeAction action, int node) {
     case om::ui::NodeAction::Trace: {
       const bool sent = om::meshNodeTrace(name);
       char text[64];
-      snprintf(text, sizeof(text), sent ? "Trace sent to %s" : "Trace %s: no path", name);
+      snprintf(text, sizeof(text), sent ? "Trace sent to %s." : "Trace to %s failed: no path.", name);
       closeNodeSheets();
       drawHome();
       showToast(text);
@@ -392,7 +399,7 @@ static void handleNodeAction(om::ui::NodeAction action, int node) {
         buildNodeMenu(at);
       }
       drawHome();
-      showToast(nowFav ? "Favourite removed" : "Favourite added");
+      showToast(nowFav ? "Favourite removed." : "Favourite added.");
       return;
     }
     case om::ui::NodeAction::RemoveContact:
@@ -435,6 +442,9 @@ static void enterSearch() {
   g_nodeSearchKb = true;
   g_nodeSearchNums = false;
   g_nodeSearchShift.reset();
+  g_nodeSearchAccentRow = -1;
+  g_nodeSearchAccentCol = -1;
+  g_nodeSearchAccentCp = 0;
   g_nodeQuery[0] = 0;   // a fresh search never inherits the last one
   g_nodeScroll = 0;
   Serial.printf("[nodes] search open, %d contact(s)\n", g_nodeCount);
@@ -444,6 +454,9 @@ static void enterSearch() {
 static void leaveSearch() {
   g_nodeSearch = false;
   g_nodeSearchKb = false;
+  g_nodeSearchAccentRow = -1;
+  g_nodeSearchAccentCol = -1;
+  g_nodeSearchAccentCp = 0;
   g_nodeQuery[0] = 0;
   g_nodeScroll = 0;
   Serial.printf("[nodes] search closed\n");
@@ -500,23 +513,71 @@ void searchConfirm() {
   drawHome();
 }
 
+// S542 X4 (R9): Esc is the sheet's close/back, ONE meaning: it closes the keyboard sheet and keeps
+// the filter. It never clears the query or leaves the search (the old layered close/clear/leave).
 void searchClose() {
-  if (!g_nodeSearch) return;
-  if (g_nodeSearchKb) {     // one layer up at a time: the sheet, then the query, then the search
-    g_nodeSearchKb = false;
-    drawHome();
-    return;
-  }
-  if (g_nodeQuery[0] != 0) {
-    g_nodeQuery[0] = 0;
-    searchChanged();
-    return;
-  }
-  leaveSearch();
+  if (!g_nodeSearch || !g_nodeSearchKb) return;
+  g_nodeSearchKb = false;
+  g_nodeSearchAccentRow = -1;
+  g_nodeSearchAccentCol = -1;
+  g_nodeSearchAccentCp = 0;
+  drawHome();
 }
 
 bool searchOpen() { return g_nodeSearch; }
 bool searchKbOpen() { return g_nodeSearchKb; }
+
+// S542 X4 (R9): the accent hold for the Nodes search, only while keyboardAccents(NodeSearch) is
+// true (it is, like every name field). Returns the s/c/z code point under (x, y) on the letters page.
+bool searchAccentArm(int x, int y, int* row, int* col, uint32_t* cp) {
+  if (!g_nodeSearchKb || g_nodeSearchNums) return false;
+  if (!om::ui::keyboardAccents(om::ui::KeyboardField::NodeSearch)) return false;
+  const om::ui::ChatLayout g = searchLayout();
+  const om::ui::KeyHit key = om::ui::keyAt(g, false, x, y, om::ui::KeyboardField::NodeSearch);
+  if (key.row < 0) return false;
+  om::ui::KeyDef defs[10];
+  const int n = om::ui::keyRow(false, key.row, defs, om::ui::KeyboardField::NodeSearch);
+  if (key.col < 0 || key.col >= n || defs[key.col].kind != om::ui::KeyKind::Char) return false;
+  const uint32_t c = om::ui::accentCodePoint(defs[key.col].label[0], g_nodeSearchShift);
+  if (c == 0) return false;
+  if (row != nullptr) *row = key.row;
+  if (col != nullptr) *col = key.col;
+  if (cp != nullptr) *cp = c;
+  return true;
+}
+
+void searchAccentPreview(int row, int col, uint32_t cp) {
+  g_nodeSearchAccentRow = row;
+  g_nodeSearchAccentCol = col;
+  g_nodeSearchAccentCp = cp;
+  drawHome();
+}
+
+void searchAccentClear() {
+  g_nodeSearchAccentRow = -1;
+  g_nodeSearchAccentCol = -1;
+  g_nodeSearchAccentCp = 0;
+}
+
+bool searchAccentCommit(uint32_t cp) {
+  if (!g_nodeSearch || cp == 0) {
+    searchAccentClear();
+    return false;
+  }
+  char bytes[5] = {0};
+  const int n = om::ui::utf8Encode(cp, bytes);
+  if (n > 0) {
+    bytes[n] = 0;
+    const size_t have = strlen(g_nodeQuery);
+    if (have + (size_t)n < sizeof(g_nodeQuery)) {
+      memcpy(g_nodeQuery + have, bytes, (size_t)n + 1);
+      g_nodeSearchShift.afterChar();   // S541: the accented letter spends Once
+    }
+  }
+  searchAccentClear();
+  searchChanged();
+  return true;
+}
 
 void begin(const Host& host, ui::NodeItem* items, ui::NodeItem* shown, MeshContact* scratch) {
   s_host = host;
@@ -707,7 +768,7 @@ void removeConfirmed(const char* name) {
   om::meshNodeRemove(name);
   g_nodeInfo = -1;
   refreshNodes();
-  showToast("Contact removed");
+  showToast("Contact removed.");
 }
 
 // S542 X2 (E026): Reset path is a change, so its one tap-once chain runs here after the shared
@@ -726,7 +787,7 @@ void resetPathConfirmed(const char* name) {
     }
   }
   drawHome();
-  showToast("Path reset");
+  showToast("Path reset.");
 }
 uint32_t seenSignature() { return g_nodeSig; }
 bool newNodeDot() { return g_newNodeDot; }
@@ -800,7 +861,21 @@ void holdRelease() {
 bool closeSheetAwayFrom(int x, int y) {
   // EST-342: a press outside the Nodes long-press sheet closes it and spends its gesture, the same
   // rule the chat overlays follow, so nothing behind the sheet is scrolled or tapped.
-  if (!visible() || (g_nodeMenu < 0 && !g_nodeTraceOpen)) return false;
+  if (!visible()) return false;
+  // S542 X4 (R8): the search keyboard sheet follows the same Cancel-on-PRESS rule. A press above
+  // the sheet closes it (the filter stays) and spends the gesture.
+  if (g_nodeSearchKb) {
+    const om::ui::ChatLayout g = searchLayout();
+    if (!om::ui::chatSheetClosesAt(g, x, y)) return false;
+    g_nodeSearchKb = false;
+    g_nodeSearchAccentRow = -1;
+    g_nodeSearchAccentCol = -1;
+    g_nodeSearchAccentCp = 0;
+    drawHome();
+    Serial.printf("[tap] %d,%d away from the search keyboard: closed, gesture spent\n", x, y);
+    return true;
+  }
+  if (g_nodeMenu < 0 && !g_nodeTraceOpen) return false;
   om::ui::NodesView sheet;
   buildNodesView(sheet);
   if (om::ui::nodeSheetPanel(sheet).contains(x, y)) return false;

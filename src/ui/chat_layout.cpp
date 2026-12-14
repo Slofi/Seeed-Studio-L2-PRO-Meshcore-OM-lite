@@ -119,14 +119,12 @@ bool keyboardAcceptsBytes(KeyboardField field, int usedBytes, int addBytes) {
 }
 
 bool keyboardAccents(KeyboardField field) {
-  // A password is taken literally: the accented s/c/z long press would enter bytes the network's
-  // passphrase did not ask for. A region name goes to MeshCore's name rule and the repeater's own
-  // ASCII names, so it is typed plainly too. The Nodes search is plain ASCII by the same rule as the
-  // names it is matched against: a š typed here would never match a name carrying š bytes anyway,
-  // because the accent's two bytes are not in this sheet's alphabet.
+  // S542 X4 (R9): the accent long press belongs to every NAME field — Chat, the Settings/RPTR node
+  // name and the Nodes search. A password is taken literally, a base64 key and a coordinate are
+  // ASCII-only, and a region name goes to MeshCore's own region rule, so those stay plain.
   return field != KeyboardField::Base64Key && field != KeyboardField::WifiPassword &&
          field != KeyboardField::RptrPassword && field != KeyboardField::RptrPosition &&
-         field != KeyboardField::RptrRegion && field != KeyboardField::NodeSearch;
+         field != KeyboardField::RptrRegion;
 }
 bool keyboardEmoji(KeyboardField field) { return field == KeyboardField::Chat; }
 

@@ -429,7 +429,8 @@ static void testComposeAndSheet() {
   CHECK(keyboardAllowsChar(KeyboardField::NodeSearch, ' '));
   CHECK(keyboardAllowsChar(KeyboardField::NodeSearch, '-'));
   CHECK(!keyboardAllowsChar(KeyboardField::NodeSearch, (char)0x1F));
-  CHECK(!keyboardAccents(KeyboardField::NodeSearch));
+  // S542 X4 (R9): the Nodes search is a name field, so it has the s/c/z accent long press.
+  CHECK(keyboardAccents(KeyboardField::NodeSearch));
   CHECK(!keyboardEmoji(KeyboardField::NodeSearch));
   KeyDef nsdefs[10];
   CHECK(keyRow(false, 3, nsdefs, KeyboardField::NodeSearch) == 5);   // 123, comma, space, dot, Done

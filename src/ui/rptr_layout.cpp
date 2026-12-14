@@ -275,8 +275,8 @@ RptrMapPickLayout rptrMapPickLayoutFor(const Layout& L, bool apply) {
   m.back = Rect{8, (int16_t)(top + 3), kRptrBackW, 20};
   m.backTap = tapRectAround(m.back, Rect{0, top, L.width, kRptrPageHeadH});
   // EST-394 (Claude's EST-393 preview check): the zoom label sat on the back key's own line, hard
-  // against its right edge, so the wide "Cancel" of the Settings picker left it cramped. It now sits
-  // UNDER the key, left-aligned to it, with a 6 px gap: no label width can reach the button.
+  // against its right edge. It now sits UNDER the key, left-aligned to it, with a 6 px gap: no label
+  // width can reach the button. S542 X4: both pickers draw the one shared Back key.
   m.hint = Rect{8, (int16_t)(m.back.y + m.back.h + 6), 60, 14};
   // EST-S517-size: the 24 x 24 zoom keys keep their size but get 30 x 30 targets. The second key moves
   // from top + 58 to top + 62 so the two centred targets (48..78 and 80..110) never overlap.

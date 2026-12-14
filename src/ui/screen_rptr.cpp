@@ -262,7 +262,7 @@ void drawPageStage(lgfx::LovyanGFX* d, const RptrView& v) {
   const bool banner = s.banner[0] != 0;
   const RptrPageLayout a =
       rptrPageLayoutFor(l2(), card, banner, s.hasApply, s.bigButton, console);
-  drawSheetBackKey(d, a.back, v.page == rptr::Page::Repeater ? "< list" : "< back");
+  drawBackKey(d, a.back);
   // EST-363: the title sits in its own band, above the subtitle band. drawTextLeft uses a middle-left
   // datum, so the y is the band's centre, not its top.
   drawTextEllipsis(d, FontRole::SansTitle, kInk, kScreen, a.title.x,
@@ -329,7 +329,6 @@ void drawMapPick(lgfx::LovyanGFX* d, const RptrView& v) {
   pick.gps = v.mapGps;
   pick.action = v.mapApply;
   pick.actionLabel = "Apply";
-  pick.backLabel = "< back";
   om::ui::drawMapPick(d, pick);
 }
 

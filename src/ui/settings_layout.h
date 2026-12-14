@@ -471,6 +471,12 @@ constexpr int settingsChoiceOptionAt(const SettingsChoiceLayout& c, int x, int y
   return -1;
 }
 
+// S542 X4 (R8): a press outside an open Settings dropdown/choice panel is Cancel on the PRESS.
+// One helper for the selector panel and the Position choice panel; an empty panel is never open.
+constexpr bool settingsOutsidePanel(const Rect& panel, int x, int y) {
+  return !panel.empty() && !panel.contains(x, y);
+}
+
 // The scroll that keeps the whole panel inside the body: the row is lifted as little as needed and
 // never past the page's own floor. Without it a row near the bottom would open a clipped choice.
 constexpr int settingsChoiceScrollFor(const SettingsLayout& L, const SettingRow* rows, int count,

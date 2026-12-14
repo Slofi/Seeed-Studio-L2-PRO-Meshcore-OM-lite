@@ -194,7 +194,7 @@ RptrHitResult rptrPageHitAt(const RptrPageLayout& a, const rptr::ScreenOut& scre
 // (rule 4 applies here too).
 struct RptrMapPickLayout {
   Rect map;        // the tile area (map.cpp's 320x214 view)
-  Rect back;       // "< back" over the map, under the status bar
+  Rect back;       // the shared Back key over the map, under the status bar (S542 X4, R8)
   Rect backTap;    // EST-S517-size: the 62 x 20 drawn key's 30 px finger target
   Rect hint;       // EST-394: the zoom label ("z15"), UNDER the back key, clear of its box
   Rect zoomIn;

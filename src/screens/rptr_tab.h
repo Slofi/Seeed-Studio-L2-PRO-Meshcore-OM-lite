@@ -75,6 +75,14 @@ bool keyboardText(char ch);
 bool keyboardBackspace();
 bool keyboardConfirm();
 bool keyboardClose();     // Esc and the tap above the sheet both just close it
+// S542 X4 (R8): a press above the RPTR keyboard sheet closes it on the PRESS and spends the gesture.
+bool closeSheetAwayFrom(int x, int y);
+// S542 X4 (R9): the accent long-press for a field where keyboardAccents(field) is true.
+bool keyboardAccentArm(int x, int y, int* row, int* col, uint32_t* cp);
+void keyboardAccentPreview();
+bool keyboardAccentActive();
+bool keyboardAccentCommit();
+void keyboardAccentReset();
 bool mapPickerOpen();     // the Position page's map picker is the whole frame
 bool mapPickerDragging();
 // S541: true only when the tab bar is on the glass (no confirmation, no keyboard sheet, no map

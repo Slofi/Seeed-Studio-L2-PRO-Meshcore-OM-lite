@@ -10,6 +10,7 @@
 
 #include "../fonts.h"
 #include "board.h"
+#include "ui/keys.h"   // S542 X4 (R8): the one shared Back key
 #include "ui/layout.h"
 #include "ui/theme.h"
 
@@ -38,11 +39,11 @@ void nodeInfoDraw(const StatusModel& status, const NodeInfoModel& m, int scroll)
   d->drawFastHLine(back.x, back.bottom() - 1, back.w, kLine);
   const int cy = back.y + back.h / 2;
 
-  // A left chevron drawn as two lines (the faces are ASCII only), then the node's name.
-  const int ax = back.x + kHeadPadX + 2;
-  d->drawLine(ax + 3, cy - 4, ax, cy, kAcc);
-  d->drawLine(ax, cy, ax + 3, cy + 4, kAcc);
-  drawTextLeft(d, FontRole::SansTitle, kInk, kScreen, ax + 9, cy, m.name[0] ? m.name : "Info");
+  // S542 X4 (R8): the one Back key (left chevron + "Back"), top-left of the title row, then the name.
+  drawBackKey(d, g.backKey);
+  const int titleX = g.backKey.right() + 8;
+  drawTextEllipsis(d, FontRole::SansTitle, kInk, kScreen, titleX, cy,
+                   back.right() - titleX - kRowPadX, m.name[0] ? m.name : "Info");
 
   NodeInfoLine lines[kMaxNodeInfoLines];
   const int n = nodeInfoLines(m, lines, kMaxNodeInfoLines);
@@ -58,10 +59,8 @@ void nodeInfoDraw(const StatusModel& status, const NodeInfoModel& m, int scroll)
   }
   d->clearClipRect();
 
-  // The hint at the floor: how to leave, for the page that has no tab bar. Its own rectangle, above
-  // the screen's last rows and clear of the body (kNodeInfoHintGap).
-  drawTextEllipsis(d, FontRole::MonoMeta, kDimmer, kScreen, g.hint.x,
-                   g.hint.y + g.hint.h / 2, g.hint.w, "tap the header to go back");
+  // S542 X4 (R8): the header now carries the shared Back key, so the old floor hint text is gone;
+  // the floor reserve stays in the layout so the body's last row still ends clear of the screen floor.
 
   om::useAppFont(d);
   omFrameEnd();

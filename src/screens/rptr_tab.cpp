@@ -186,7 +186,21 @@ static uint8_t g_rptrEditWhat = 0;   // 1 password, 2 name, 3 lat, 4 lon, 5 add-
 static char g_rptrEditTitle[32] = "";
 static char g_rptrText[64] = "";
 static int g_rptrTextLen = 0;
+// S542 X4 (R9): the accent long-press state for the sheet fields where keyboardAccents() is true
+// (the repeater's name, KeyboardField::NodeName). The view draws the bubble; the shell arms/updates
+// through the shared LongPress rule and calls the doors below.
+static int g_rptrAccentRow = -1;
+static int g_rptrAccentCol = -1;
+static uint32_t g_rptrAccentCp = 0;
+static bool g_rptrAccentPreview = false;
 static om::ui::RptrView g_rptrViewStore;   // one instance, not on the loop stack
+
+static void rptrAccentReset() {
+  g_rptrAccentRow = -1;
+  g_rptrAccentCol = -1;
+  g_rptrAccentCp = 0;
+  g_rptrAccentPreview = false;
+}
 
 static void rptrLog(const char* prefix, const char* text) {
   char line[88];
@@ -251,6 +265,7 @@ static void rptrClearSession() {
   g_rptrDefaultKnown = false;
   g_rptrDraft = om::rptr::Draft();
   g_rptrOsk = false;
+  rptrAccentReset();
   g_rptrOutCount = g_rptrOutHead = 0;
   g_rptrInFlightKind = 0xFF;
   g_rptrInFlight[0] = 0;
@@ -337,15 +352,16 @@ static void rptrOpen(const char* name) { rptrOpenAt(name, 255); }
 
 static void rptrLoginNow() {
   if (g_rptrPw[0] == 0) {
-    toast("password required");
+    toast("Password required.");
     return;
   }
   if (!om::rptrLoginStart(g_rptrNode, g_rptrPw)) {
-    toast("Login not sent: no such contact");
+    toast("Login not sent: no such contact.");
     return;
   }
   g_rptrLoginWait = millis();
   g_rptrOsk = false;
+  rptrAccentReset();
   g_rptrResult[0] = 0;
   drawRptrTab();
 }
@@ -596,7 +612,7 @@ static void rptrConfirmApplied(ui::ConfirmKind kind, int arg, bool on, const cha
 // The console's free line: sent verbatim through the same CLI path.
 static void rptrSendConsole() {
   if (g_rptrCmd[0] == 0) {
-    toast("type a command first");
+    toast("Type a command first.");
     return;
   }
   rptrLog(">", g_rptrCmd);
@@ -1017,6 +1033,7 @@ static void rptrPump() {
       g_rptrLoggedIn = true;
       g_rptrLoginWait = 0;
       g_rptrOsk = false;
+      rptrAccentReset();
       g_rptrPw[0] = 0;
       if (login.answer.clockValid) {
         g_rptrFacts.clock = login.answer.clock;
@@ -1231,10 +1248,15 @@ static void buildRptrView(om::ui::RptrView& v) {
   v.nums = g_rptrNums;
   v.field = g_rptrField;
   v.secret = g_rptrSecret;
-  v.okLabel = g_rptrEditWhat == 1 ? "Log in" : "Send";
+  // S542 X4 (R9): the commit key is OK for every RPTR editor; only the password names its
+  // destination ("Log in"). The console page's own Send action key is a page action, not this key.
+  v.okLabel = g_rptrEditWhat == 1 ? "Log in" : "OK";
   snprintf(v.editTitle, sizeof(v.editTitle), "%s", g_rptrEditTitle);
   snprintf(v.text, sizeof(v.text), "%s", g_rptrText);
   v.textLen = g_rptrTextLen;
+  v.accentRow = g_rptrAccentPreview ? (uint8_t)g_rptrAccentRow : 255;
+  v.accentCol = g_rptrAccentPreview ? (uint8_t)g_rptrAccentCol : 255;
+  v.accentCp = g_rptrAccentPreview ? g_rptrAccentCp : 0;
 }
 
 static void drawRptrTab() {
@@ -1269,6 +1291,7 @@ static void rptrOpenSheet(uint8_t what, om::ui::KeyboardField field, const char*
   g_rptrOsk = true;
   g_rptrNums = field == om::ui::KeyboardField::RptrPosition;
   g_rptrShift.reset();
+  rptrAccentReset();
 }
 
 static bool rptrParseCoord(const char* text, bool lat, int32_t* e6) {
@@ -1286,30 +1309,31 @@ static void rptrSheetCommit() {
   switch (g_rptrEditWhat) {
     case 1: {   // the repeater password
       if (g_rptrText[0] == 0) {
-        toast("password required");
+        toast("Password required.");
         return;
       }
       snprintf(g_rptrPw, sizeof(g_rptrPw), "%s", g_rptrText);
       g_rptrOsk = false;
+      rptrAccentReset();
       rptrLoginNow();
       return;
     }
     case 2:   // name
       if (g_rptrText[0] == 0) {
-        toast("name cannot be empty");
+        toast("Name cannot be empty.");
         return;
       }
       snprintf(g_rptrDraft.name, sizeof(g_rptrDraft.name), "%s", g_rptrText);
       break;
     case 3:   // latitude
       if (!rptrParseCoord(g_rptrText, true, &g_rptrDraft.latE6)) {
-        toast("enter a latitude, e.g. 46.25000");
+        toast("Enter a latitude, e.g. 46.25000.");
         return;
       }
       break;
     case 4:   // longitude
       if (!rptrParseCoord(g_rptrText, false, &g_rptrDraft.lonE6)) {
-        toast("enter a longitude, e.g. 14.40000");
+        toast("Enter a longitude, e.g. 14.40000.");
         return;
       }
       break;
@@ -1317,7 +1341,7 @@ static void rptrSheetCommit() {
       char name[om::rptr::kRegionNameMax + 1] = "";
       om::rptr::regionNameFilter(g_rptrText, name, sizeof(name));
       if (!om::rptr::regionNameValid(name)) {
-        toast("a region name is needed");
+        toast("A region name is needed.");
         return;
       }
       snprintf(g_rptrDraft.addName, sizeof(g_rptrDraft.addName), "%s", name);
@@ -1331,6 +1355,7 @@ static void rptrSheetCommit() {
       break;
   }
   g_rptrOsk = false;
+  rptrAccentReset();
   drawRptrTab();
 }
 
@@ -1347,6 +1372,22 @@ static bool rptrAppendText(char ch) {
     snprintf(g_rptrText, sizeof(g_rptrText), "%s", filtered);
     g_rptrTextLen = (int)strlen(g_rptrText);
   }
+  return true;
+}
+
+// S542 X4 (R9): an accented letter (two UTF-8 bytes) through the same field budget as any key,
+// only where keyboardAccents(field) is true.
+static bool rptrAppendCodepoint(uint32_t cp) {
+  const om::ui::KeyboardField field = (om::ui::KeyboardField)g_rptrField;
+  if (cp == 0 || !om::ui::keyboardAccents(field)) return false;
+  char bytes[5] = {0};
+  const int n = om::ui::utf8Encode(cp, bytes);
+  if (n <= 0) return false;
+  if (!om::ui::keyboardAcceptsBytes(field, g_rptrTextLen, n)) return false;
+  if ((size_t)g_rptrTextLen + (size_t)n >= sizeof(g_rptrText)) return false;
+  memcpy(g_rptrText + g_rptrTextLen, bytes, (size_t)n);
+  g_rptrTextLen += n;
+  g_rptrText[g_rptrTextLen] = 0;
   return true;
 }
 
@@ -1658,7 +1699,7 @@ static bool handleRptrTap(int x, int y) {
         return true;
       case om::ui::RptrMapPickHit::UseGps:
         if (!gps().valid) {
-          toast("No GPS fix yet");
+          toast("No GPS fix yet.");
           return true;
         }
         om::mapSetView(gps().lat, gps().lon, g_rptrPickZoom);
@@ -1686,8 +1727,9 @@ static bool handleRptrTap(int x, int y) {
     if (key.pressed) return rptrKeyPressed(key);
     const om::ui::ChatLayout g = om::ui::chatLayoutFor(L, true, false, g_rptrNums, false,
                                                        om::ui::rptrEditorField(g_rptrViewStore));
-    if (y < g.sheet.y) {
+    if (om::ui::chatSheetClosesAt(g, x, y)) {
       g_rptrOsk = false;
+      rptrAccentReset();
       drawRptrTab();
     }
     return true;
@@ -1700,10 +1742,10 @@ static bool handleRptrTap(int x, int y) {
     switch (hit.kind) {
       case om::ui::RptrHit::Scan:
         if (!om::rptrScanStart()) {
-          toast("Scan not sent: mesh is not up");
+          toast("Scan not sent: mesh is not up.");
           return true;
         }
-        toast("Scan sent, listening");
+        toast("Scan sent, listening for replies.");
         drawRptrTab();
         return true;
       case om::ui::RptrHit::ListRow:
@@ -1729,7 +1771,7 @@ static bool handleRptrTap(int x, int y) {
       drawRptrTab();
       return true;
     case om::ui::RptrHit::Refresh:
-      if (!om::rptrStatusRequest()) toast("Status not requested");
+      if (!om::rptrStatusRequest()) toast("Status not requested.");
       rptrQueue(om::rptr::kCliClockRead, kRptrOutRead);
       drawRptrTab();
       return true;
@@ -1744,10 +1786,10 @@ static bool handleRptrTap(int x, int y) {
       if (g_rptrRemembered) {
         char pw[om::rptr::kPasswordMax + 1] = "";
         if (!om::rptrPasswordFor(g_rptrNode, pw, sizeof(pw))) {
-          toast("No stored password, type it");
+          toast("No stored password. Type it.");
           rptrOpenSheet(1, om::ui::KeyboardField::RptrPassword, "repeater password", "", true);
         } else if (!om::rptrLoginStart(g_rptrNode, pw)) {
-          toast("Login not sent: no such contact");
+          toast("Login not sent: no such contact.");
           rptrOpenSheet(1, om::ui::KeyboardField::RptrPassword, "repeater password", "", true);
         } else {
           g_rptrLoginWait = millis();
@@ -1876,9 +1918,71 @@ bool keyboardConfirm() {
 bool keyboardClose() {
   if (!g_rptrOsk) return false;
   g_rptrOsk = false;
+  rptrAccentReset();
   drawRptrTab();
   return true;
 }
+
+// S542 X4 (R8): a press above the RPTR keyboard sheet closes it on the PRESS and spends the gesture.
+bool closeSheetAwayFrom(int x, int y) {
+  if (!g_rptrOsk) return false;
+  const om::ui::ChatLayout g = om::ui::chatLayoutFor(
+      om::ui::l2(), true, false, g_rptrNums, false, (om::ui::KeyboardField)g_rptrField);
+  if (!om::ui::chatSheetClosesAt(g, x, y)) return false;
+  g_rptrOsk = false;
+  rptrAccentReset();
+  drawRptrTab();
+  Serial.printf("[tap] %d,%d away from the repeater keyboard: closed, gesture spent\n", x, y);
+  return true;
+}
+
+// S542 X4 (R9): the accent long-press doors for the RPTR sheet. Only a field where
+// keyboardAccents(field) is true (the repeater's name) can arm; a password/coordinate/region stays
+// a plain key. The preview is drawn by ui/screen_rptr.cpp from the view's accent fields.
+bool keyboardAccentArm(int x, int y, int* row, int* col, uint32_t* cp) {
+  if (!g_rptrOsk || g_rptrNums) return false;
+  const om::ui::KeyboardField field = (om::ui::KeyboardField)g_rptrField;
+  if (!om::ui::keyboardAccents(field)) return false;
+  const om::ui::ChatLayout g =
+      om::ui::chatLayoutFor(om::ui::l2(), true, false, false, false, field);
+  const om::ui::KeyHit key = om::ui::keyAt(g, false, x, y, field);
+  if (key.row < 0) return false;
+  om::ui::KeyDef defs[10];
+  const int n = om::ui::keyRow(false, key.row, defs, field);
+  if (key.col < 0 || key.col >= n || defs[key.col].kind != om::ui::KeyKind::Char) return false;
+  const uint32_t c = om::ui::accentCodePoint(defs[key.col].label[0], g_rptrShift);
+  if (c == 0) return false;
+  g_rptrAccentRow = key.row;
+  g_rptrAccentCol = key.col;
+  g_rptrAccentCp = c;
+  g_rptrAccentPreview = false;
+  if (row != nullptr) *row = key.row;
+  if (col != nullptr) *col = key.col;
+  if (cp != nullptr) *cp = c;
+  return true;
+}
+
+void keyboardAccentPreview() {
+  if (!g_rptrOsk || g_rptrAccentCp == 0) return;
+  g_rptrAccentPreview = true;
+  drawRptrTab();
+}
+
+bool keyboardAccentActive() { return g_rptrAccentPreview; }
+
+bool keyboardAccentCommit() {
+  if (!g_rptrOsk || g_rptrAccentCp == 0) {
+    rptrAccentReset();
+    return false;
+  }
+  const bool ok = rptrAppendCodepoint(g_rptrAccentCp);
+  if (ok) g_rptrShift.afterChar();   // S541: an accented letter spends Once
+  rptrAccentReset();
+  drawRptrTab();
+  return ok;
+}
+
+void keyboardAccentReset() { rptrAccentReset(); }
 bool mapPickerOpen() { return g_rptrMapPick; }
 bool mapPickerDragging() { return g_rptrPickDragging; }
 // S541: the drawing's rule, not a second copy of it (ui/rptr_layout.h). The shell reads this before

@@ -92,8 +92,8 @@ def main():
     if count(main_cpp, "om::posSelectFixed(") != 1:
         fail("the Fixed source is stored outside the one picker Save")
     choice_block = block(main_cpp, "if (g_posChoice) {", "// EST-350: while the chat selector")
-    # EST-422: GPS is no longer written from the choice itself: the choice opens the shared confirm
-    # sheet with the Position kind, and the one apply (settingsApplyConfirmed) writes it. So the
+    # EST-422 / S542 X1: GPS is no longer written from the choice itself: the choice opens the shared
+    # confirm sheet with the Position kind, and the one apply (applyConfirmed) writes it. So the
     # handler must ASK, and must still not store a Fixed point of its own.
     for needle in ("settingsPositionChoiceHit", "posChoiceAction", "ownPickOpen",
                    "ConfirmKind::Position"):
@@ -141,9 +141,13 @@ def main():
         fail("the choice's drawing formats a float")
 
     # 8. The chat selector and the confirmation pop-up are untouched: the choice is its own layer.
-    # EST-422 renamed the pop-up's drawing to drawAsk (every important setting asks there now).
-    if "drawChatSelector" not in screen or "drawAsk" not in screen:
+    # S542 X1: the pop-up's drawing moved to the neutral ui/confirm_sheet.cpp (drawConfirmSheet),
+    # drawn as a frame overlay over every screen; the Settings screen keeps the selector drawing.
+    confirm_cpp = read("src/ui/confirm_sheet.cpp")
+    if "drawChatSelector" not in screen or "drawConfirmSheet(" not in confirm_cpp:
         fail("an existing overlay's drawing disappeared")
+    if "drawAsk" in screen:
+        fail("screen_settings.cpp still carries its old Settings-only pop-up drawing")
 
     if FAIL:
         print(f"{FAIL} est392 source check(s) FAILED")

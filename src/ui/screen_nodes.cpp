@@ -41,14 +41,19 @@ void drawSheetHead(lgfx::LovyanGFX* d, const NodesView& v, const NodeSheetLayout
 // right-aligned a sheet pad in from the row's edge like every other sheet row, and the gold ink is
 // an explicit flag instead of sniffing the first two characters of the string.
 void drawActionRow(lgfx::LovyanGFX* d, const Rect& r, const char* label, const char* value,
-                   bool valueAccent = false) {
+                   bool valueAccent = false, bool danger = false) {
   const int cy = r.y + r.h / 2;
-  drawTextEllipsis(d, FontRole::SansBody, kInk, kSheet, r.x, cy, r.w - kNodeSheetValueW, label);
+  // S542 X1: a destructive row (Remove contact) is danger red: kDangerBg fill, kDangerInk text,
+  // kDangerLine bottom line, matching every Settings danger row.
+  const uint16_t bg = danger ? kDangerBg : kSheet;
+  if (danger) d->fillRect(r.x, r.y, r.w, r.h, kDangerBg);
+  drawTextEllipsis(d, FontRole::SansBody, danger ? kDangerInk : kInk, bg, r.x, cy,
+                   r.w - kNodeSheetValueW, label);
   if (value != nullptr && value[0] != 0) {
-    drawTextRight(d, FontRole::MonoMeta, valueAccent ? kAcc : kDim, kSheet, r.right() - kSheetPadX,
-                  cy, value);
+    drawTextRight(d, FontRole::MonoMeta, danger ? kDangerInk : (valueAccent ? kAcc : kDim), bg,
+                  r.right() - kSheetPadX, cy, value);
   }
-  d->drawFastHLine(r.x, r.bottom() - 1, r.w, kRowLine);
+  d->drawFastHLine(r.x, r.bottom() - 1, r.w, danger ? kDangerLine : kRowLine);
 }
 
 void drawNodeSheet(lgfx::LovyanGFX* d, const NodesView& v) {
@@ -80,7 +85,8 @@ void drawNodeSheet(lgfx::LovyanGFX* d, const NodesView& v) {
   }
 
   for (int i = 0; i < v.menuCount && i < g.rowCount; ++i) {
-    drawActionRow(d, g.rows[i], v.menu[i].label, v.menu[i].value, v.menu[i].valueAccent);
+    drawActionRow(d, g.rows[i], v.menu[i].label, v.menu[i].value, v.menu[i].valueAccent,
+                  v.menu[i].danger);
   }
 }
 

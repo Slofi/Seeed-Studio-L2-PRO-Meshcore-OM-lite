@@ -211,20 +211,31 @@ static int scanSplashSoundWiring() {
     ++fails;
   }
 
-  const int t0 = findLine(lines, "case A_SoundWelcome:");
+  // S542 X1: the Welcome toggle now asks in the one confirm sheet first, and the ON side of its
+  // apply still plays the Boot test sound (the same SoundEvent::Boot the boot uses).
+  const int apply0 =
+      findLine(lines, "static void applyConfirmed(om::ui::ConfirmKind kind, int arg, bool on, const char* value) {");
+  const int t0 = apply0 >= 0 ? findLine(lines, "case A_SoundWelcome:", apply0) : -1;
   const int t1 = t0 >= 0 ? findLine(lines, "break;", t0) : -1;
-  if (t0 < 0 || t1 < 0) {
-    printf("FAIL %s: A_SoundWelcome toggle not found\n", kMain);
+  if (apply0 < 0 || t0 < 0 || t1 < 0) {
+    printf("FAIL %s: A_SoundWelcome apply not found\n", kMain);
     ++fails;
   } else {
     const std::string tog = joinLines(lines, t0, t1);
-    if (tog.find("om::sounds::welcome()") == std::string::npos ||
+    if (tog.find("om::sounds::setWelcome(on)") == std::string::npos ||
         tog.find("om::sounds::play(SoundEvent::Boot, om::sounds::choice(SoundEvent::Boot), true)") ==
             std::string::npos) {
-      printf("FAIL %s:%d the Settings Welcome toggle no longer plays the boot sound at once\n",
-             kMain, t0 + 1);
+      printf("FAIL %s:%d the confirmed Welcome ON no longer plays the boot sound\n", kMain,
+             t0 + 1);
       ++fails;
     }
+  }
+  const int row0 = findLine(lines, "case A_SoundWelcome:");
+  const int row1 = row0 >= 0 ? findLine(lines, "break;", row0) : -1;
+  if (row0 < 0 || row1 < 0 || joinLines(lines, row0, row1).find("askToggle(A_SoundWelcome") ==
+                                     std::string::npos) {
+    printf("FAIL %s: the Settings Welcome toggle does not go through the confirm sheet\n", kMain);
+    ++fails;
   }
   return fails;
 }

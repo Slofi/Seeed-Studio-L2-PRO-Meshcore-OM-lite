@@ -9,12 +9,13 @@ namespace ui {
 namespace {
 
 void add(NodeMenuRow* out, int& n, int max, NodeAction action, const char* label,
-         const char* value = "", bool valueAccent = false) {
+         const char* value = "", bool valueAccent = false, bool danger = false) {
   if (n >= max) return;
   out[n].action = action;
   out[n].label = label;
   out[n].value = value ? value : "";
   out[n].valueAccent = valueAccent;
+  out[n].danger = danger;
   ++n;
 }
 
@@ -42,10 +43,9 @@ int nodeMenuRows(const NodeMenuContext& c, NodeMenuRow* out, int max) {
         c.favourite);
   }
   if (c.hasKey) {
-    // Two taps: the first only renames the row, so a long press followed by a stray tap cannot
-    // delete a contact.
-    add(out, n, max, NodeAction::RemoveContact,
-        c.removeArmed ? "Remove: tap again" : "Remove contact");
+    // S542 X1: the two-tap "tap again" state is gone. This row is danger red and opens the one
+    // confirm sheet ("Remove contact <name>?" / Remove).
+    add(out, n, max, NodeAction::RemoveContact, "Remove contact", "", false, true);
   }
   if (c.advType == kAdvRepeater && c.rptrTabExists) {
     add(out, n, max, NodeAction::LoginRptr, "Log in (RPTR)");

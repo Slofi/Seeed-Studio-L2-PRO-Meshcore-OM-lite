@@ -154,6 +154,13 @@ constexpr int16_t kRowH       = 36;
 // drawing. 30 px is the ticket's minimum for a finger-sized target.
 constexpr int16_t kTapMin     = 30;
 
+// S542 X1: the one Settings on/off switch look, for every Toggle row on every Settings page: a
+// small pill at the right of the row. ON is a green pill with dark ON; OFF is a dim neutral pill
+// with the kLine edge. The whole row is still the tap target; the pill is the state, not a second
+// hit area.
+constexpr int16_t kTogglePillW = 40;
+constexpr int16_t kTogglePillH = 18;
+
 constexpr int16_t kStatusPadX = 6;
 constexpr int16_t kStatusGap  = 6;
 

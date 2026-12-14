@@ -17,6 +17,7 @@
 #include <stdint.h>
 
 #include "chat_layout.h"
+#include "confirm_sheet.h"
 #include "layout.h"
 #include "map_chrome.h"
 #include "node_menu.h"
@@ -183,8 +184,8 @@ inline PressTarget pressTargetForPositionChoice(const SettingsChoiceLayout& c, i
   return t;
 }
 
-// A confirmation pop-up's two keys. A tap outside the box is Cancel and is consumed, so only the two
-// rectangles are targets.
+// A confirmation pop-up's two keys (the RPTR M2 modal in X1 still passes its DRAWN rects here; X2
+// migrates it onto the shared sheet).
 inline PressTarget pressTargetForModalKey(bool confirmSide, const Rect& cancel, const Rect& confirm,
                                           int x, int y) {
   PressTarget t;
@@ -192,6 +193,21 @@ inline PressTarget pressTargetForModalKey(bool confirmSide, const Rect& cancel, 
   if (r.empty() || !r.contains(x, y)) return t;
   t.kind = PressKind::Button;
   t.rect = r;
+  return t;
+}
+
+// S542 X1: THE app-wide confirm sheet's two keys. The tap rectangle IS the pressed rectangle
+// (cancelTap / confirmTap, both kTapMin tall), so a finger on the 2 px extension lights the key it
+// will actually press (I36). Outside the two keys is the consumed Cancel: no target at all.
+inline PressTarget pressTargetForConfirmSheet(const ConfirmSheetLayout& m, int x, int y) {
+  PressTarget t;
+  const ConfirmSheetHit hit = confirmSheetHitAt(m, x, y);
+  const Rect* r = nullptr;
+  if (hit == ConfirmSheetHit::Cancel) r = &m.cancelTap;
+  else if (hit == ConfirmSheetHit::Confirm) r = &m.confirmTap;
+  if (r == nullptr || r->empty() || !r->contains(x, y)) return t;
+  t.kind = PressKind::Button;
+  t.rect = *r;
   return t;
 }
 

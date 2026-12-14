@@ -225,14 +225,23 @@ void drawRow(lgfx::LovyanGFX* d, const SettingRow& row, const Rect& r) {
       break;
     }
     case SetRowKind::Toggle: {
-      // EST-400: the label stops before the right-aligned value (it used to run under it), measured
-      // from the value's own width, not from a guess.
-      const char* value = row.on ? (row.value[0] ? row.value : "ON") : "OFF";
-      const int valueW = measureText(d, FontRole::MonoMeta, value, (int)strlen(value));
+      // S542 X1: ONE on/off switch look for every Settings Toggle row: a pill at the right of the
+      // row. ON is a green pill with dark ON; OFF is a dim neutral pill with the kLine edge. The
+      // label still stops before the pill (EST-400), measured from the pill's width.
+      const int valueW = kTogglePillW;
       drawTextEllipsis(d, FontRole::SansBody, kInk, kScreen, labelX, cy,
                        settingsToggleLabelW(r, valueW), row.label);
-      drawTextRight(d, FontRole::MonoMeta, row.on ? kGreen : kDimmer, kScreen, r.right() - kSetPadX,
-                    cy, value);
+      const Rect pill{(int16_t)(r.right() - kSetPadX - kTogglePillW),
+                      (int16_t)(cy - kTogglePillH / 2), kTogglePillW, kTogglePillH};
+      const uint16_t fill = row.on ? kGreen : kPanel2;
+      const uint16_t edge = row.on ? kGreen : kLine;
+      const uint16_t ink = row.on ? kBg : kDimmer;
+      d->fillRoundRect(pill.x, pill.y, pill.w, pill.h, kTogglePillH / 2, fill);
+      d->drawRoundRect(pill.x, pill.y, pill.w, pill.h, kTogglePillH / 2, edge);
+      setRole(d, FontRole::MonoMeta);
+      d->setTextDatum(lgfx::textdatum_t::middle_center);
+      d->setTextColor(ink, fill);
+      d->drawString(row.on ? "ON" : "OFF", pill.x + pill.w / 2, pill.y + pill.h / 2);
       break;
     }
     case SetRowKind::Check: {
@@ -345,38 +354,8 @@ void drawEditor(lgfx::LovyanGFX* d, const SettingsLayout& L, const SettingsView&
   }
 }
 
-// EST-422: the ONE confirm sheet (EST-382's Clear-messages pop-up, now every important setting). A
-// scrim (the page behind stays readable but dimmed), the question wrapped by the shared wrapper, then
-// Cancel on the left as the DEFAULT key (gold, like a page's commit key) and Apply / Delete / Forget on
-// the right, red when the change destroys something. A tap outside the box is Cancel.
-void drawAsk(lgfx::LovyanGFX* d, const SettingsView& v) {
-  const SettingsModalLayout m = settingsModalLayoutFor(l2().width, l2().height);
-  d->fillRect(0, 0, l2().width, l2().height, kPanel2);
-  d->fillRoundRect(m.box.x, m.box.y, m.box.w, m.box.h, kRadius, kPanel);
-  d->drawRoundRect(m.box.x, m.box.y, m.box.w, m.box.h, kRadius, kLine);
-  // The shared UTF-8 wrapper, three lines at most, every line cut on a code-point boundary. The box
-  // is sized for a 31-character channel name plus the sentence.
-  const char* text = v.askText ? v.askText : "";
-  WrapLine lines[3];
-  const int n = wrapText(text, measureBody, d, m.text.w, m.text.w, lines, 3);
-  char buf[160];
-  for (int i = 0; i < n; ++i) {
-    int len = lines[i].len;
-    if (len < 0) len = 0;
-    if (len > (int)sizeof(buf) - 1) len = (int)sizeof(buf) - 1;
-    memcpy(buf, text + lines[i].start, (size_t)len);
-    buf[len] = 0;
-    drawTextLeft(d, FontRole::SansBody, kInk, kPanel, m.text.x, m.text.y + 6 + i * 14, buf);
-  }
-
-  const char* apply = (v.askApply != nullptr && v.askApply[0]) ? v.askApply : "Apply";
-  drawKeyBox(d, m.cancel, kSelBg2, kAcc, "Cancel", kAccInk);
-  if (v.askDanger) {
-    drawKeyBox(d, m.confirm, kDangerBg, kDangerLine, apply, kDangerInk);
-  } else {
-    drawKeyBox(d, m.confirm, kSelBg2, kAcc, apply, kAccInk);
-  }
-}
+// S542 X1: the confirmation pop-up's drawing moved to the neutral ui/confirm_sheet.cpp, which the
+// shell draws as a frame overlay over EVERY screen. Settings keeps its own drawing below.
 
 // EST-392: the Position row's choice. The same panel the chat selector drops (kPanel, a kLine edge,
 // a kSelBg highlight) with one plain row per option: the name on the left, the short description in
@@ -447,9 +426,9 @@ void settingsScreenDraw(const SettingsView& v) {
 
   drawStatusBar(d, l2(), v.status);
 
-  // EST-382: the confirmation is the highest layer, over the status bar too: while it is up, nothing
-  // behind it can be read as a tap target.
-  if (v.ask) drawAsk(d, v);
+  // S542 X1: the app-wide confirm sheet is drawn AFTER every screen as a frame overlay
+  // (main.cpp's drawFrameOverlays -> ui/confirm_sheet.cpp), so it covers the status bar too and
+  // every screen shares one implementation.
 
   // The old direct-draw screens share the panel and set their own font; leave them the default.
   om::useAppFont(d);
@@ -497,12 +476,6 @@ SettingsKeyHit settingsEditorKeyAt(const SettingsView& v, int x, int y) {
   const ChatLayout g = chatLayoutFor(l2(), true, false, v.editNums, false, field);
   // EST-400: the one key hit test (ui/keys.cpp), the same one the RPTR sheet asks.
   return editorKeyAt(g, field, v.editNums, v.editShift, x, y);
-}
-
-SettingsModalHit settingsAskHit(const SettingsView& v, int x, int y) {
-  const SettingsModalLayout m = settingsModalLayoutFor(l2().width, l2().height);
-  (void)v;
-  return settingsModalHitAt(m, x, y);
 }
 
 SelectorPress settingsSelectorPress(const SettingsView& v, int x, int y) {

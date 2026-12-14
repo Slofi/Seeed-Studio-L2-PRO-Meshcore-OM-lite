@@ -152,8 +152,9 @@ inline bool statusBarFits(const Layout& L, const StatusCellWidths& w, const Stat
 
 // S541: may the per-second clock cell be repainted? The bar is at the top-left of every screen, but
 // it is not on the glass when the panel is off, while the screen-change transition owns the light
-// and the frame, or while Settings' confirm sheet is drawn over it (drawAsk() paints a full-screen
-// scrim AFTER drawStatusBar()). The Map's tucked bottom bar (EST-373/374) only hides the TABS:
+// and the frame, or while the app-wide confirm sheet is drawn over it (ui/confirm_sheet.cpp paints
+// a full-screen scrim AFTER every screen, including the status bar). The Map's tucked bottom bar
+// (EST-373/374) only hides the TABS:
 // screen_map.cpp always draws the status bar, so the clock cell stays repaintable there.
 constexpr bool statusClockCellShown(bool screenOn, bool screenChange, bool settingsConfirm) {
   return screenOn && !screenChange && !settingsConfirm;

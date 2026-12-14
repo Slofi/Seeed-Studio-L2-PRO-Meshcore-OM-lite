@@ -17,6 +17,7 @@
 #include <stdio.h>
 
 #include "ui/chat_layout.h"
+#include "ui/confirm_sheet.h"
 #include "ui/layout.h"
 #include "ui/map_chrome.h"
 #include "ui/message_sheet.h"
@@ -246,10 +247,10 @@ static void testSettings() {
   CHECK(containsRect(plus, settingsStepPlusRect(full)));
   CHECK(containsRect(full, minus) && containsRect(full, plus));
 
-  // The confirmation pop-up's two keys.
-  const SettingsModalLayout m = settingsModalLayoutFor(kScreenW, kScreenH);
-  atLeastMinimum(m.cancelTap, "settings modal: Cancel");
-  atLeastMinimum(m.confirmTap, "settings modal: Confirm");
+  // The confirmation pop-up's two keys (S542 X1: the neutral ui/confirm_sheet.h geometry).
+  const ConfirmSheetLayout m = confirmSheetLayoutFor(kScreenW, kScreenH);
+  atLeastMinimum(m.cancelTap, "confirm sheet: Cancel");
+  atLeastMinimum(m.confirmTap, "confirm sheet: Confirm");
   CHECK(!m.cancelTap.overlaps(m.confirmTap));
   CHECK(containsRect(m.box, m.cancelTap) && containsRect(m.box, m.confirmTap));
   CHECK(insideScreen(m.box));

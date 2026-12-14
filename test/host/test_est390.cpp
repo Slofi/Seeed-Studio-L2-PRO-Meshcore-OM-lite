@@ -368,18 +368,26 @@ static void testSettings() {
 }
 
 static void testModals() {
-  const SettingsModalLayout m = settingsModalLayoutFor(kScreenW, kScreenH);
+  // S542 X1: THE confirm sheet's pressed rect IS its tap rect (cancelTap / confirmTap), not the
+  // 26 px drawn key: a finger on the 2 px vertical extension lights the key it will press (I36).
+  const ConfirmSheetLayout m = confirmSheetLayoutFor(kScreenW, kScreenH);
   int x = 0, y = 0;
   centre(m.cancel, &x, &y);
-  const PressTarget c = pressTargetForModalKey(false, m.cancel, m.confirm, x, y);
-  check(c.valid() && sameRect(c.rect, m.cancel), "modal: Cancel is its own rect");
+  const PressTarget c = pressTargetForConfirmSheet(m, x, y);
+  check(c.valid() && sameRect(c.rect, m.cancelTap), "confirm: Cancel pressed rect == tap rect");
   centre(m.confirm, &x, &y);
-  const PressTarget k = pressTargetForModalKey(true, m.cancel, m.confirm, x, y);
-  check(k.valid() && sameRect(k.rect, m.confirm), "modal: Clear is its own rect");
+  const PressTarget k = pressTargetForConfirmSheet(m, x, y);
+  check(k.valid() && sameRect(k.rect, m.confirmTap), "confirm: action pressed rect == tap rect");
+  // The 2 px extension above the drawn key is a target too, and lights the tap rect.
+  const PressTarget ext = pressTargetForConfirmSheet(m, m.confirm.x + 4, m.confirm.y - 1);
+  check(ext.valid() && sameRect(ext.rect, m.confirmTap),
+        "confirm: the tap-rect extension lights the key's tap rect");
   // Outside the box is the consumed Cancel: no pressed look anywhere.
-  check(!pressTargetForModalKey(false, m.cancel, m.confirm, 2, 2).valid(),
-        "modal: a press outside the box draws nothing");
-  // The RPTR confirmation uses the same two keys.
+  check(!pressTargetForConfirmSheet(m, 2, 2).valid(),
+        "confirm: a press outside the box draws nothing");
+  check(confirmSheetHitAt(m, 2, 2) == ConfirmSheetHit::Outside,
+        "confirm: outside answers Outside (Cancel)");
+  // The RPTR M2 modal is unchanged in X1 (X2 migrates it) and still uses its drawn keys.
   const RptrModalLayout r = rptrModalLayoutFor(l2(), "Apply");
   centre(r.confirm, &x, &y);
   const PressTarget rc = pressTargetForModalKey(true, r.cancel, r.confirm, x, y);

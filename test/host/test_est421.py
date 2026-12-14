@@ -144,7 +144,7 @@ def main(argv):
     need(boot, 'showToast("Grove power failed")', "an expander failure is not said out loud")
     # EST-422: the switch asks first; the ON/OFF work (and so begin()/end()) moved into the one apply.
     toggle = block(maincpp, "case A_GroveKeyboard:", "case A_Sound:")
-    need(toggle, "ConfirmKind::KeyboardSwitch", "the switch does not ask in the shared sheet")
+    need(toggle, "askToggle(A_GroveKeyboard", "the switch does not ask in the shared sheet")
     apply_kb = block(maincpp, "case om::ui::ConfirmKind::KeyboardSwitch:",
                      "case om::ui::ConfirmKind::Position:")
     need(apply_kb, "cardkb::begin()", "the ON action does not arm the window")

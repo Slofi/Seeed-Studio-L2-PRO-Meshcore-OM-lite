@@ -120,7 +120,7 @@ def main(argv):
     # EST-422: the switch asks first, so the row only opens the shared confirm sheet; the ON/OFF work
     # (the NVS write, begin/end) lives in the one apply, under ConfirmKind::KeyboardSwitch.
     toggle = block(maincpp, "case A_GroveKeyboard:", "case A_Sound:")
-    need(toggle, "ConfirmKind::KeyboardSwitch", "the switch does not ask in the shared sheet")
+    need(toggle, "askToggle(A_GroveKeyboard", "the switch does not ask in the shared sheet")
     apply_kb = block(maincpp, "case om::ui::ConfirmKind::KeyboardSwitch:", "case om::ui::ConfirmKind::Position:")
     need(apply_kb, "cardkb::begin()", "the ON action does not enable the keyboard")
     need(apply_kb, "cardkb::end()", "the OFF action does not close the bus and the power")

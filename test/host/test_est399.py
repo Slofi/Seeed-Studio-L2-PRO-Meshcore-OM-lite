@@ -53,22 +53,30 @@ def main():
     forbid(main_cpp, "#include \"ui/delete_arm.h\"", "the arm include in the shell")
     forbid(main_cpp, "clearDeleteArms", "the arm-clearing helper")
     forbid(main_cpp, "Tap again to", "a \"tap again\" label on the glass")
+    forbid(main_cpp, "Remove: tap again", "a Nodes two-tap label on the glass")
+    forbid(main_cpp, "g_nodeMenuRemoveArmed", "the Nodes two-tap remove state")
+    nodes_cpp = read("src/screens/nodes_tab.cpp")
+    node_menu_cpp = read("src/ui/node_menu.cpp")
+    forbid(nodes_cpp, "g_nodeMenuRemoveArmed", "the Nodes two-tap remove state")
+    forbid(node_menu_cpp, "Remove: tap again", "a Nodes two-tap label")
 
-    # The one apply, and only the one apply, runs the destructive calls.
-    if main_cpp.count("static void settingsApplyConfirmed(") != 1:
+    # The one apply, and only the one apply, runs the destructive calls (S542 X1: the app-wide sheet).
+    apply_def = "static void applyConfirmed(om::ui::ConfirmKind kind, int arg, bool on, const char* value) {"
+    if main_cpp.count(apply_def) != 1:
         fail("the confirm sheet's apply is not exactly one function")
-    apply_at = main_cpp.find("static void settingsApplyConfirmed(")
+    apply_at = main_cpp.find(apply_def)
     apply_end = main_cpp.find("\n}\n", apply_at)
     apply_block = main_cpp[apply_at:apply_end] if apply_at >= 0 and apply_end > apply_at else ""
     for call in ("om::wifiForget(", "om::mcChannelRemove(", "om::rptrForget(", "om::mcChannelRemove(",
                  "om::meshNodeNameSet(", "om::meshPathHashSet(", "om::posSelectGps(",
-                 "om::posSelectFixed(", "om::wifiSetEnabled(", "om::bleSetEnabled("):
+                 "om::posSelectFixed(", "om::wifiSetEnabled(", "om::bleSetEnabled(",
+                 "om::mapClearMarker(", "om::nodes_tab::removeConfirmed("):
         if call not in apply_block:
             fail(f"the confirmed apply does not run {call}")
-    # Each of those ids is asked for first: the rows and the commit points call askChange()/g_ask.
+    # Each of those ids is asked for first: the rows and the commit points call askChange()/askToggle.
     for kind in ("Preset", "TxPower", "PathHash", "NodeName", "ChannelDelete", "WifiForget",
                  "RepeaterForget", "WifiSwitch", "BtSwitch", "KeyboardSwitch", "Position",
-                 "ClearMessages"):
+                 "ClearMessages", "ClearMarker", "RemoveContact", "Toggle"):
         need(main_cpp, f"om::ui::ConfirmKind::{kind}", f"the {kind} change is not named")
 
     # A row never runs a change itself: the delete rows are plain labels, and the tap asks.
@@ -78,12 +86,23 @@ def main():
          "the Channel page's delete row is a plain Delete")
     need(main_cpp, 'setAdd(om::ui::SetRowKind::Button, (uint16_t)(A_WifiForgetBase + i), "Forget", "",',
          "the Wi-Fi Forget row is a plain Forget")
+    need(main_cpp, 'setAdd(om::ui::SetRowKind::Button, A_ChanClear, "Clear messages", "", false, true);',
+         "the Clear messages row is a danger row")
+    need(main_cpp, 'setAdd(om::ui::SetRowKind::Button, A_RptrForget, "Forget repeater", "", false, true);',
+         "the Forget repeater row is a danger row")
+    need(main_cpp, 'setAdd(om::ui::SetRowKind::Button, A_MapClear, "Clear marker", "", false, true);',
+         "the Clear marker row is a danger row")
 
-    # The sheet is the highest layer of the tap path and of the pressed look.
+    # The sheet is the highest layer of the tap path and of the pressed look, on every screen.
     need(main_cpp, "if (g_ask.open) {", "the tap path does not give the sheet the top layer")
-    need(main_cpp, "settingsApplyConfirmed(k, answered.arg, answered.value);",
+    need(main_cpp, "applyConfirmed(k, answered.arg, answered.on, answered.value);",
          "the sheet's Apply does not reach the one apply")
-    need(main_cpp, "om::ui::settingsAskHit(v, x, y)", "the sheet is not hit-tested from its own layout")
+    need(main_cpp, "om::ui::confirmSheetHitAt(m, x, y)",
+         "the sheet is not hit-tested from its own layout")
+    need(main_cpp, "om::ui::pressTargetForConfirmSheet(", "the sheet's keys are not in the press map")
+    need(main_cpp, "om::ui::drawConfirmSheet(", "the sheet is not drawn as the app-wide overlay")
+    need(main_cpp, "om::ui::confirmCancelOnPress(m, x, y)",
+         "an outside press is not cancelled on the PRESS")
 
     # Leaving a page closes the sheet (one ask, one page), the same invariant the arms had.
     closes = main_cpp.count("g_ask.close();")

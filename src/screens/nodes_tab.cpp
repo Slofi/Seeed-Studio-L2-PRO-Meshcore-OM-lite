@@ -92,7 +92,6 @@ static uint32_t g_nodeSig = 0;     // contact-table change detector
 static om::ui::LongPress g_nodeHold;   // the one tested timing rule (ui/long_press.h)
 static bool g_nodeHoldArmed = false;   // the press began on a Nodes row
 static int g_nodeMenu = -1;            // node index whose sheet is open, -1 = closed
-static bool g_nodeMenuRemoveArmed = false;
 static om::ui::NodeMenuRow g_nodeMenuRows[om::ui::kMaxNodeMenuRows];
 static int g_nodeMenuCount = 0;
 static char g_nodeMenuTitle[32] = "";
@@ -211,7 +210,6 @@ static void buildNodeMenu(int node) {
   ctx.pathKnown = c.path_hops >= 0;
   ctx.favourite = c.favourite;
   ctx.rptrTabExists = om::meshRptrTabExists();
-  ctx.removeArmed = g_nodeMenuRemoveArmed;
   g_nodeMenuCount = om::ui::nodeMenuRows(ctx, g_nodeMenuRows, om::ui::kMaxNodeMenuRows);
   snprintf(g_nodeMenuTitle, sizeof(g_nodeMenuTitle), "%s", c.name);
   char path[48];
@@ -221,7 +219,6 @@ static void buildNodeMenu(int node) {
 }
 
 static void openNodeMenu(int node) {
-  g_nodeMenuRemoveArmed = false;
   g_nodeTraceOpen = false;
   g_nodeMenu = node;
   g_nodeSel = node;   // the gold row behind the sheet is the cue that the hold registered
@@ -234,7 +231,6 @@ static void openNodeMenu(int node) {
 static void closeNodeSheets() {
   g_nodeMenu = -1;
   g_nodeTraceOpen = false;
-  g_nodeMenuRemoveArmed = false;
 }
 
 static bool buildNodeInfoModel(int node, om::ui::NodeInfoModel* m) {
@@ -399,20 +395,13 @@ static void handleNodeAction(om::ui::NodeAction action, int node) {
       return;
     }
     case om::ui::NodeAction::RemoveContact:
-      if (!g_nodeMenuRemoveArmed) {
-        // Two-step: the first tap only renames the row, so a stray tap cannot delete a contact.
-        g_nodeMenuRemoveArmed = true;
-        buildNodeMenu(node);
-        drawHome();
-        return;
+      // S542 X1: never delete on the first tap and never "tap again". The one app-wide confirm
+      // sheet asks ("Remove contact <name>?" with Cancel / red Remove); the node menu stays open
+      // behind it so Cancel returns to it. The frame is redrawn here so the overlay is painted.
+      if (s_host.askConfirm != nullptr) {
+        s_host.askConfirm(om::ui::ConfirmKind::RemoveContact, 0, name, false);
       }
-      g_nodeMenuRemoveArmed = false;
-      closeNodeSheets();
-      om::meshNodeRemove(name);
-      g_nodeInfo = -1;
-      refreshNodes();
       drawHome();
-      showToast("Contact removed");
       return;
     case om::ui::NodeAction::LoginRptr: {
       closeNodeSheets();
@@ -705,6 +694,15 @@ void scrollByRow(int dir) {
 
 int count() { return g_nodeCount; }
 const ui::NodeItem& item(int i) { return g_nodes[i]; }
+
+void removeConfirmed(const char* name) {
+  if (name == nullptr || name[0] == 0) return;
+  closeNodeSheets();
+  om::meshNodeRemove(name);
+  g_nodeInfo = -1;
+  refreshNodes();
+  showToast("Contact removed");
+}
 uint32_t seenSignature() { return g_nodeSig; }
 bool newNodeDot() { return g_newNodeDot; }
 void noteNewNode() { g_newNodeDot = true; }

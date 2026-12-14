@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "ui/confirm_sheet.h"
 #include "ui/settings_actions.h"
 #include "ui/settings_layout.h"
 #include "ui/tap_rule.h"
@@ -139,13 +140,21 @@ static const AskCase kImportant[] = {
     {ConfirmKind::KeyboardSwitch, "the keyboard switch", A_GroveKeyboard},
     {ConfirmKind::Position, "the Position mode", 0},
     {ConfirmKind::ClearMessages, "clear a channel's messages", A_ChanClear},
+    {ConfirmKind::ClearMarker, "clear the map marker", A_MapClear},
 };
 
-// The small switches: they change at the touch, exactly as before this ticket.
+// S542 X1: every Settings ON/OFF Toggle row now asks too (the table in ui/settings_actions.h).
+static const uint16_t kToggles[] = {
+    A_WifiToggle, A_BtToggle, A_GroveKeyboard, A_IdleAutoOff, A_AdvertPos,
+    A_ChatEnabled, A_ChatSound, A_ChanEnabled, A_ChanSound, A_RptrAuto,
+    A_SoundMaster, A_SoundTouch, A_SoundDnd, A_SoundWelcome,
+};
+
+// The harmless rows (steppers, auto-off time, sound picks, scope defaults, pages) still change at
+// the touch, and decision (b): harmless one-of-N choices apply on tap while the risky ones ask.
 static const uint16_t kAtOnce[] = {
-    A_SoundMaster, A_SoundVolume, A_Brightness, A_IdleAutoOff, A_SoundTouch, A_SoundDnd,
-    A_SoundWelcome, A_AdvertPos, A_RptrAuto, A_ChatEnabled, A_ChatSound, A_ChanEnabled,
-    A_ChanSound, A_IdleTimeBase + 1, A_Preset /* a page */, A_Hash /* a page */,
+    A_SoundVolume, A_Brightness, A_IdleTimeBase + 1, A_PickBase + 1, A_ScopeDefault,
+    A_ScopeNone, A_Preset /* a page */, A_Hash /* a page */,
 };
 
 static void testTheList() {
@@ -158,6 +167,11 @@ static void testTheList() {
     CHECK(confirmKindForAction(c.id) == c.kind);
     CHECK(!settingChangesAtOnce(c.id));
   }
+  for (uint16_t id : kToggles) {
+    CHECK(!settingChangesAtOnce(id));
+    CHECK(confirmKindForAction(id) != ConfirmKind::None);
+    CHECK(settingsToggleFor(id) != nullptr);
+  }
   for (uint16_t id : kAtOnce) {
     CHECK(settingChangesAtOnce(id));
     CHECK(confirmKindForAction(id) == ConfirmKind::None);
@@ -169,15 +183,17 @@ struct Fake {
   int applies = 0;
   ConfirmKind kind = ConfirmKind::None;
   int arg = -1;
+  bool on = false;
   char value[ConfirmAsk::kValueCap] = "";
   int valueNow = 0;
 };
 
-static void fakeApply(void* ctx, ConfirmKind kind, int arg, const char* value) {
+static void fakeApply(void* ctx, ConfirmKind kind, int arg, bool on, const char* value) {
   Fake* f = (Fake*)ctx;
   ++f->applies;
   f->kind = kind;
   f->arg = arg;
+  f->on = on;
   snprintf(f->value, sizeof(f->value), "%s", value != nullptr ? value : "");
   f->valueNow = arg;   // the "setting" the change would write
 }
@@ -199,7 +215,12 @@ static void testTheSheet() {
     CHECK(a.kind == c.kind);
     CHECK(a.arg == 7);
     CHECK(a.text[0] != 0);
-    CHECK(contains(a.text, "Example"));   // the value (or the name) is quoted in full
+    // Value-taking questions quote the value in full; the fixed-name switch questions and the map
+    // marker question name their own object.
+    if (c.kind != ConfirmKind::WifiSwitch && c.kind != ConfirmKind::BtSwitch &&
+        c.kind != ConfirmKind::KeyboardSwitch && c.kind != ConfirmKind::ClearMarker) {
+      CHECK(contains(a.text, "Example"));
+    }
     // It asks (a question mark somewhere), ends on a real character, and carries no em dash (rule 7).
     const size_t n = strlen(a.text);
     CHECK(strchr(a.text, '?') != nullptr);
@@ -210,32 +231,34 @@ static void testTheSheet() {
   // The ticket's sentence: "Change X to Y?".
   CHECK(ask.begin(ConfirmKind::TxPower, 21, "21 dBm"));
   CHECK(strcmp(ask.text, "Change TX power to 21 dBm?") == 0);
-  CHECK(strcmp(confirmApplyLabel(ask.kind), "Apply") == 0);
-  CHECK(!confirmIsDangerous(ask.kind));
-  CHECK(strcmp(confirmApplyLabel(ConfirmKind::ChannelDelete), "Delete") == 0);
+  CHECK(strcmp(confirmVerbFor(ask.kind, ask.on), "Apply") == 0);
+  CHECK(!confirmIsDangerous(ask.kind, ask.on));
+  CHECK(strcmp(confirmVerbFor(ConfirmKind::ChannelDelete), "Delete") == 0);
   CHECK(confirmIsDangerous(ConfirmKind::ChannelDelete));
-  CHECK(strcmp(confirmApplyLabel(ConfirmKind::WifiForget), "Forget") == 0);
+  CHECK(strcmp(confirmVerbFor(ConfirmKind::WifiForget), "Forget") == 0);
   CHECK(confirmIsDangerous(ConfirmKind::WifiForget));
+  CHECK(strcmp(confirmVerbFor(ConfirmKind::ClearMessages), "Clear") == 0);
+  CHECK(confirmIsDangerous(ConfirmKind::ClearMessages));
 
   // Cancel: no change, and the sheet closes.
   Fake cancelCtx;
   cancelCtx.valueNow = 5;
   CHECK(ask.begin(ConfirmKind::Preset, 2, "New Zealand"));
-  CHECK(!confirmTap(ask, SettingsModalHit::Cancel, fakeApply, &cancelCtx));
+  CHECK(!confirmTap(ask, ConfirmSheetHit::Cancel, fakeApply, &cancelCtx));
   CHECK(cancelCtx.applies == 0);
   CHECK(cancelCtx.valueNow == 5);
   CHECK(!ask.open);
 
   // A tap outside the box is the default side (Cancel) and is consumed the same way.
   CHECK(ask.begin(ConfirmKind::Preset, 2, "New Zealand"));
-  CHECK(!confirmTap(ask, SettingsModalHit::Outside, fakeApply, &cancelCtx));
+  CHECK(!confirmTap(ask, ConfirmSheetHit::Outside, fakeApply, &cancelCtx));
   CHECK(cancelCtx.applies == 0);
   CHECK(!ask.open);
 
   // Apply: the change runs exactly once, with the kind, the payload and the quoted value.
   f.valueNow = 5;
   CHECK(ask.begin(ConfirmKind::Preset, 2, "New Zealand"));
-  CHECK(confirmTap(ask, SettingsModalHit::Confirm, fakeApply, &f));
+  CHECK(confirmTap(ask, ConfirmSheetHit::Confirm, fakeApply, &f));
   CHECK(f.applies == 1);
   CHECK(f.kind == ConfirmKind::Preset);
   CHECK(f.arg == 2);
@@ -244,23 +267,23 @@ static void testTheSheet() {
   CHECK(!ask.open);
 
   // A second tap after it closed changes nothing more (one sheet, one apply).
-  CHECK(!confirmTap(ask, SettingsModalHit::Confirm, fakeApply, &f));
+  CHECK(!confirmTap(ask, ConfirmSheetHit::Confirm, fakeApply, &f));
   CHECK(f.applies == 1);
 }
 
 static void testTheKeysAreTheDrawnOnes() {
-  // The buttons the drawing uses are the buttons the hit test answers: the same SettingsModalLayout.
-  const SettingsModalLayout m = settingsModalLayoutFor(320, 240);
-  CHECK(settingsModalHitAt(m, m.cancel.x + 2, m.cancel.y + 2) == SettingsModalHit::Cancel);
-  CHECK(settingsModalHitAt(m, m.confirm.x + 2, m.confirm.y + 2) == SettingsModalHit::Confirm);
-  CHECK(settingsModalHitAt(m, m.confirm.right() - 2, m.confirm.bottom() - 2) ==
-        SettingsModalHit::Confirm);
+  // The buttons the drawing uses are the buttons the hit test answers: the same ConfirmSheetLayout.
+  const ConfirmSheetLayout m = confirmSheetLayoutFor(320, 240);
+  CHECK(confirmSheetHitAt(m, m.cancel.x + 2, m.cancel.y + 2) == ConfirmSheetHit::Cancel);
+  CHECK(confirmSheetHitAt(m, m.confirm.x + 2, m.confirm.y + 2) == ConfirmSheetHit::Confirm);
+  CHECK(confirmSheetHitAt(m, m.confirm.right() - 2, m.confirm.bottom() - 2) ==
+        ConfirmSheetHit::Confirm);
   // The midpoint of each key is the key, and the two keys never overlap.
-  CHECK(settingsModalHitAt(m, m.cancel.x + m.cancel.w / 2, m.cancel.y + m.cancel.h / 2) ==
-        SettingsModalHit::Cancel);
+  CHECK(confirmSheetHitAt(m, m.cancel.x + m.cancel.w / 2, m.cancel.y + m.cancel.h / 2) ==
+        ConfirmSheetHit::Cancel);
   CHECK(m.cancel.right() <= m.confirm.x);   // the two keys are disjoint
   // Above the box is outside, which is Cancel: a tap there never applies.
-  CHECK(settingsModalHitAt(m, 160, m.box.y - 4) == SettingsModalHit::Outside);
+  CHECK(confirmSheetHitAt(m, 160, m.box.y - 4) == ConfirmSheetHit::Outside);
   // The box itself stays inside the 320x240 screen (the panel this ticket is about).
   CHECK(m.box.x >= 0 && m.box.y >= 0 && m.box.right() <= 320 && m.box.bottom() <= 240);
 }

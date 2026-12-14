@@ -1,37 +1,25 @@
 // SPDX-License-Identifier: MIT
-// EST-422: the settings that ASK before they change, and the one sheet that asks.
+// EST-422 / S542 X1: the Settings action ids and the ONE list that says which of them ask before
+// they change. The shared confirm sheet itself (ConfirmKind, ConfirmAsk, the geometry and the
+// drawing) moved to the neutral ui/confirm_sheet.h so every screen can use it.
 //
-// Filip chose (2026-11-13) "confirm the important settings, not everything": radio region / preset,
-// TX power, path hash, the node name, every Delete or Forget, the Wi-Fi switch, the Bluetooth
-// switch, the keyboard switch and the Position mode. The small switches (sounds, volume, brightness,
-// auto-off, traces, names) still change at the touch.
-//
-// Two things live here, so the drawing, the tap and the host test cannot disagree:
-//   * `confirmKindForAction`: the ONE list, keyed by the shell's own action id (SetAct, moved here
-//     with the enum so the test reads the same numbers main.cpp switches on). ConfirmKind::None is
-//     every setting that changes at once.
-//   * `ConfirmAsk`: the sheet's state (open or not, which change, which value, the question) and the
-//     answer rule: Cancel and a tap outside answer None and change NOTHING, Apply answers the kind
-//     and the shell runs the change. `confirmTap` is the whole flow in one call.
-//   * the question and the key label: "Change X to Y?" with Cancel on the left (the default side)
-//     and Apply on the right, from the same SettingsModalLayout the "Clear messages" pop-up uses.
+// The little switches used to change at the touch (EST-422); S542 X1 made EVERY Settings ON/OFF
+// Toggle row ask in the one popup: Wi-Fi, Bluetooth, the Grove keyboard, screen auto-off, share
+// position, the channel's Enabled/Sound, auto-login, master/touch/welcome sound and do-not-disturb.
+// The two steppers (volume, brightness) and the harmless one-of-N check rows still apply at once.
 //
 // Two changes have no row id of their own: the node name changes when the name editor's OK is
 // committed, and the Position mode changes on the GPS choice or on the map picker's Save. They name
-// their ConfirmKind at that point instead of through the table, which is why the host test checks
-// them through the flow as well as through an id.
-//
-// Plain C++ (no Arduino, no LovyanGFX), so test/host/test_est422.cpp proves the list and the flow.
+// their ConfirmKind at that point instead of through the table.
 #pragma once
 
 #include <stdint.h>
-#include <stdio.h>
-#include <string.h>
 
-#include "settings_layout.h"   // SettingsModalHit: the sheet's two keys, from the drawing's rectangles
+#include "confirm_sheet.h"
+#include "settings_layout.h"
 
 // The shell's settings action ids, unchanged from EST-347 (they used to be a private enum in
-// main.cpp). SetAct moved here so one table can say which of them asks first, and so the host test
+// main.cpp). SetAct moved here so one table can say which of them ask first, and so the host test
 // asks exactly the ids the shell switches on. File scope, like before, so main.cpp's switch reads
 // A_Preset and friends without a namespace change.
 enum SetAct : uint16_t {
@@ -74,34 +62,51 @@ enum SetAct : uint16_t {
 namespace om {
 namespace ui {
 
-// One entry per important change. `None` means "apply at the touch".
-enum class ConfirmKind : uint8_t {
-  None = 0,
-  Preset,            // radio region / preset, including the custom values
-  TxPower,
-  PathHash,
-  NodeName,          // committed by the name editor's OK
-  ChannelDelete,     // Chat page and Channel page
-  WifiForget,        // one saved network
-  RepeaterForget,    // the remembered repeater's password
-  WifiSwitch,
-  BtSwitch,
-  KeyboardSwitch,
-  Position,          // GPS, or a point picked on the map
-  ClearMessages,     // EST-382's question, the same sheet since EST-422
+// Every Settings ON/OFF Toggle row, with the ConfirmKind it raises and the name its question uses.
+// The three connectivity/safety switches turn danger red when they are turned OFF; the rest use
+// the accent gold in both directions. One table, so the drawing, the handler and the host test
+// cannot disagree about which rows ask.
+struct SettingsToggleInfo {
+  uint16_t id;
+  ConfirmKind kind;      // WifiSwitch / BtSwitch / KeyboardSwitch / Toggle
+  const char* name;      // quoted in "Turn <name> on/off?"
+  bool dangerOff;        // turning it OFF is destructive (connectivity / safety)
 };
+
+inline constexpr SettingsToggleInfo kSettingsToggles[] = {
+    {A_WifiToggle, ConfirmKind::WifiSwitch, "Wi-Fi", true},
+    {A_BtToggle, ConfirmKind::BtSwitch, "Bluetooth", true},
+    {A_GroveKeyboard, ConfirmKind::KeyboardSwitch, "the keyboard", true},
+    {A_IdleAutoOff, ConfirmKind::Toggle, "screen auto-off", false},
+    {A_AdvertPos, ConfirmKind::Toggle, "share position", false},
+    {A_ChatEnabled, ConfirmKind::Toggle, "the channel", false},
+    {A_ChatSound, ConfirmKind::Toggle, "channel sound", false},
+    {A_ChanEnabled, ConfirmKind::Toggle, "the channel", false},
+    {A_ChanSound, ConfirmKind::Toggle, "channel sound", false},
+    {A_RptrAuto, ConfirmKind::Toggle, "auto-login", false},
+    {A_SoundMaster, ConfirmKind::Toggle, "master sound", false},
+    {A_SoundTouch, ConfirmKind::Toggle, "touch sound", false},
+    {A_SoundDnd, ConfirmKind::Toggle, "do not disturb", false},
+    {A_SoundWelcome, ConfirmKind::Toggle, "welcome sound", false},
+};
+
+constexpr const SettingsToggleInfo* settingsToggleFor(uint16_t id) {
+  for (const SettingsToggleInfo& t : kSettingsToggles) {
+    if (t.id == id) return &t;
+  }
+  return nullptr;
+}
 
 // The one list. A row whose id answers None changes the moment it is touched.
 constexpr ConfirmKind confirmKindForAction(uint16_t id) {
+  if (const SettingsToggleInfo* t = settingsToggleFor(id)) return t->kind;
   switch (id) {
     case A_TxPower:       return ConfirmKind::TxPower;
-    case A_WifiToggle:    return ConfirmKind::WifiSwitch;
-    case A_BtToggle:      return ConfirmKind::BtSwitch;
-    case A_GroveKeyboard: return ConfirmKind::KeyboardSwitch;
     case A_ChatDelete:    return ConfirmKind::ChannelDelete;
     case A_ChanDelete:    return ConfirmKind::ChannelDelete;
     case A_RptrForget:    return ConfirmKind::RepeaterForget;
     case A_ChanClear:     return ConfirmKind::ClearMessages;
+    case A_MapClear:      return ConfirmKind::ClearMarker;
     // The presets: the four rows and the custom page's Apply (both are a region change).
     case A_CustomApply:   return ConfirmKind::Preset;
     default: break;
@@ -112,110 +117,8 @@ constexpr ConfirmKind confirmKindForAction(uint16_t id) {
   return ConfirmKind::None;
 }
 
-// The small switches and the pages: asked only so the test can name them, and every one is None.
+// The harmless rows and the pages that change at the touch (the host test names them).
 constexpr bool settingChangesAtOnce(uint16_t id) { return confirmKindForAction(id) == ConfirmKind::None; }
-
-// The key on the right of the sheet. A delete says what it does.
-constexpr const char* confirmApplyLabel(ConfirmKind k) {
-  switch (k) {
-    case ConfirmKind::ChannelDelete:  return "Delete";
-    case ConfirmKind::WifiForget:     return "Forget";
-    case ConfirmKind::RepeaterForget: return "Forget";
-    default:                          return "Apply";
-  }
-}
-
-// Destructive answers keep the red key (the "Clear messages" look); the rest use the gold one.
-constexpr bool confirmIsDangerous(ConfirmKind k) {
-  return k == ConfirmKind::ChannelDelete || k == ConfirmKind::WifiForget ||
-         k == ConfirmKind::RepeaterForget || k == ConfirmKind::ClearMessages;
-}
-
-// "Change X to Y?" (the ticket's sentence) for a value change; the deletes ask their own sentence
-// because "Change the channel to 3?" would not say what happens. `value` is the new value or the
-// name the question is about, and it is always quoted in full.
-inline void confirmQuestionFor(ConfirmKind k, const char* value, char* out, int cap) {
-  if (out == nullptr || cap <= 0) return;
-  const char* v = (value != nullptr && value[0]) ? value : "this";
-  switch (k) {
-    case ConfirmKind::Preset:
-      snprintf(out, (size_t)cap, "Change region to %s? The radio restarts on the new preset.", v);
-      break;
-    case ConfirmKind::TxPower:     snprintf(out, (size_t)cap, "Change TX power to %s?", v); break;
-    case ConfirmKind::PathHash:    snprintf(out, (size_t)cap, "Change path hash to %s?", v); break;
-    case ConfirmKind::NodeName:    snprintf(out, (size_t)cap, "Change the node name to %s?", v); break;
-    case ConfirmKind::ChannelDelete:
-      snprintf(out, (size_t)cap, "Delete the channel %s and its messages?", v);
-      break;
-    case ConfirmKind::WifiForget:  snprintf(out, (size_t)cap, "Forget the Wi-Fi network %s?", v); break;
-    case ConfirmKind::RepeaterForget:
-      snprintf(out, (size_t)cap, "Forget the saved repeater %s?", v);
-      break;
-    case ConfirmKind::WifiSwitch:     snprintf(out, (size_t)cap, "Turn Wi-Fi %s?", v); break;
-    case ConfirmKind::BtSwitch:       snprintf(out, (size_t)cap, "Turn Bluetooth %s?", v); break;
-    case ConfirmKind::KeyboardSwitch: snprintf(out, (size_t)cap, "Turn the keyboard %s?", v); break;
-    case ConfirmKind::Position:       snprintf(out, (size_t)cap, "Change the position to %s?", v); break;
-    case ConfirmKind::ClearMessages:
-      snprintf(out, (size_t)cap, "Clear all messages in %s? This cannot be undone.", v);
-      break;
-    default:
-      out[0] = 0;
-      break;
-  }
-}
-
-// What a confirmed change must do. The shell implements it against the real stores; the host test
-// implements it against plain variables, and both are driven by `confirmTap` below.
-using ConfirmApplyFn = void (*)(void* ctx, ConfirmKind kind, int arg, const char* value);
-
-// The sheet's whole state. One instance app-wide (the shell's g_ask).
-struct ConfirmAsk {
-  static constexpr int kValueCap = 40;
-  static constexpr int kTextCap = 160;
-
-  bool open = false;
-  ConfirmKind kind = ConfirmKind::None;
-  int arg = 0;                    // the shell's own payload (a preset index, a channel, ...)
-  char value[kValueCap] = "";     // the new value or the name the question quotes
-  char text[kTextCap] = "";       // the question, wrapped by the shared wrapper when drawn
-
-  // The sheet goes up: nothing is changed yet. A None kind is a caller bug and is refused.
-  bool begin(ConfirmKind k, int a, const char* v) {
-    kind = k;
-    arg = a;
-    open = (k != ConfirmKind::None);
-    value[0] = 0;
-    text[0] = 0;
-    if (!open) return false;
-    if (v != nullptr) snprintf(value, sizeof(value), "%s", v);
-    confirmQuestionFor(k, value, text, (int)sizeof(text));
-    return true;
-  }
-
-  // A tap on the sheet. Cancel and Outside (the scrim, the default side) answer None and change
-  // nothing; Confirm answers the kind the shell must apply now. Either way the sheet closes.
-  ConfirmKind answer(SettingsModalHit hit) {
-    if (!open) return ConfirmKind::None;
-    const ConfirmKind k = (hit == SettingsModalHit::Confirm) ? kind : ConfirmKind::None;
-    open = false;
-    kind = ConfirmKind::None;
-    return k;
-  }
-
-  void close() {
-    open = false;
-    kind = ConfirmKind::None;
-  }
-};
-
-// The whole flow: one tap on the sheet. Returns true when a change was applied, so the caller knows
-// whether to run its own "saved" toast (it does that inside `apply`).
-inline bool confirmTap(ConfirmAsk& a, SettingsModalHit hit, ConfirmApplyFn apply, void* ctx) {
-  const ConfirmKind k = a.answer(hit);
-  if (k == ConfirmKind::None) return false;
-  if (apply != nullptr) apply(ctx, k, a.arg, a.value);
-  return true;
-}
 
 }  // namespace ui
 }  // namespace om

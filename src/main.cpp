@@ -77,7 +77,8 @@
 #include "ui/screen_rptr.h"
 #include "ui/screen_nodes.h"
 #include "ui/screen_settings.h"
-#include "ui/settings_actions.h"   // EST-422: the action ids, which of them ask first, the sheet
+#include "ui/settings_actions.h"   // EST-422: the action ids and which of them ask first
+#include "ui/confirm_sheet.h"      // S542 X1: THE one confirm pop-up, usable from every screen
 #include "ui/settings_prefs.h"
 #include "ui/chat_redraw.h"       // S499: a typed letter redraws only the keyboard sheet
 #include "ui/tap_rule.h"          // EST-422: the one rule that decides a release is a tap
@@ -160,10 +161,10 @@ static int g_setAccentCol = -1;
 static uint32_t g_setAccentCp = 0;
 static bool g_setAccentPreview = false;
 static int g_chanPage = 0;           // the channel whose page is open
-// EST-422: ONE confirm sheet for the settings that matter (ui/settings_actions.h holds the list, the
-// question and the state machine). EST-399's per-row "tap again" arms are gone: every Delete and
-// Forget, every important switch, the preset, the path hash, the node name and the position ask here,
-// with Cancel on the left (the default side) and Apply on the right.
+// S542 X1: THE one confirm pop-up for the whole app (ui/confirm_sheet.h holds the state machine, the
+// geometry and the question; ui/confirm_sheet.cpp draws it as a frame overlay over every screen).
+// Every Settings on/off toggle, every destructive action (Settings, Nodes) and the important value
+// changes ask here, with Cancel on the left and the action verb on the right.
 static om::ui::ConfirmAsk g_ask;
 // The shared editor buffer: a MeshCore name is 31 bytes, a Wi-Fi passphrase 63 (EST-354).
 static char g_editBuf[64];
@@ -201,6 +202,9 @@ static void openSettings(int mainTab, om::ui::SettingsTab tab);
 // EST-350: the page history's two ends (defined with the settings shell below).
 static void setGo(SetPage p);
 static void setBack();
+static bool redrawCurrentScreen();
+static void askChange(om::ui::ConfirmKind kind, int arg, const char* value, bool on = false);
+static void applyConfirmed(om::ui::ConfirmKind kind, int arg, bool on, const char* value);
 // --- chat (new UI layer) -----------------------------------------------------------------------
 // The chat screen keeps no geometry of its own: om::ui::screen_chat.cpp owns the rectangles and the
 // hit test, and these are only the state it draws.
@@ -333,10 +337,14 @@ static om::ScreenIdlePrefs g_idlePrefs;  // its two saved values
 // sample per armed press: from the press edge being seen to the end of that frame's push.
 static om::ui::PressLatencyLog g_pressLatency;
 
-// EST-390: the two frame overlays and their one order. The pressed tint goes on the finished frame
-// (so it is on exactly the hit rectangle and no screen can draw over it), and the toast goes on top
-// of that, exactly as it did before this ticket.
+// EST-390 / S542 X1: the frame overlays and their one order. The app-wide confirm sheet is drawn on
+// the finished screen (so it covers the status bar and every screen), then the pressed tint (on
+// exactly the hit rectangle, including the sheet's keys), then the toast on top.
 static void drawFrameOverlays(lgfx::LovyanGFX* d, uint32_t nowMs) {
+  if (g_ask.open) {
+    om::ui::drawConfirmSheet(d, g_ask.text, om::ui::confirmVerbFor(g_ask.kind, g_ask.on),
+                             om::ui::confirmIsDangerous(g_ask.kind, g_ask.on));
+  }
   om::ui::drawPressOverlay(d, nowMs);
   om::ui::drawToastOverlay(d, nowMs);
 }
@@ -2039,7 +2047,7 @@ static void buildSettingsRows() {
       setSection("MAP");
       setAdd(om::ui::SetRowKind::Value, A_None, "Tile source", g_sdOk ? "SD card" : "no card");
       setAdd(om::ui::SetRowKind::Button, A_MapRecentre, "Recentre on Ljubljana");
-      setAdd(om::ui::SetRowKind::Button, A_MapClear, "Clear marker");
+      setAdd(om::ui::SetRowKind::Button, A_MapClear, "Clear marker", "", false, true);
       setAdd(om::ui::SetRowKind::Note, A_None,
              "Follow my position and node names are not built yet.");
       break;
@@ -2071,7 +2079,7 @@ static void buildSettingsRows() {
                "Log in once and the password is remembered for that repeater.");
       }
       if (openRptr[0] || remembered > 0) {
-        setAdd(om::ui::SetRowKind::Button, A_RptrForget, "Forget repeater");
+        setAdd(om::ui::SetRowKind::Button, A_RptrForget, "Forget repeater", "", false, true);
       }
       break;
     }
@@ -2217,7 +2225,8 @@ static void buildSettingsRows() {
       setAdd(om::ui::SetRowKind::Chevron, A_ChanScope, "Region / scope", scopeVal);
       setAdd(om::ui::SetRowKind::Value, A_None, "Unread",
              om::meshUnread(g_chanPage) ? "new, clear below" : "none");
-      setAdd(om::ui::SetRowKind::Button, A_ChanClear, "Clear messages");
+      // S542 X1 (R3/R12): destructive rows are danger red, and the shared sheet's key says "Clear".
+      setAdd(om::ui::SetRowKind::Button, A_ChanClear, "Clear messages", "", false, true);
       setAdd(om::ui::SetRowKind::Value, A_None, "Key", key);
       // EST-422: the same shared confirm sheet as every other delete.
       setAdd(om::ui::SetRowKind::Button, A_ChanDelete, "Delete channel", "", false, true);
@@ -2536,12 +2545,8 @@ static om::ui::SettingsView settingsView() {
   v.sel.nowSec = millis() / 1000;
   v.sel.nowWall = om::timeKeeper().now();
   v.sel.nowReal = om::timeKeeper().realSinceBoot();
-  // EST-422: the ONE confirm sheet ("Clear messages", a preset, a delete, a switch) owns every tap
-  // while it is open, over the rows, the tab row and Back.
-  v.ask = g_ask.open;
-  v.askText = g_ask.text;
-  v.askApply = om::ui::confirmApplyLabel(g_ask.kind);
-  v.askDanger = om::ui::confirmIsDangerous(g_ask.kind);
+  // S542 X1: the app-wide confirm sheet is a frame overlay (ui/confirm_sheet.cpp), not a Settings
+  // view field any more.
   // EST-392: the General page's Position choice, hung under the row the last build recorded.
   v.posChoice = g_posChoice && g_setPage == SetPage::GeneralRoot;
   v.posChoiceRow = g_posRowIndex;
@@ -2711,11 +2716,11 @@ static void ownPickCancel() {
 }
 
 static void ownPickSave() {
-  // EST-422: the Position mode is a setting that matters, so Save asks in the shared sheet. The point
-  // stays in g_ownPickLatE6/g_ownPickLonE6 until Apply; Cancel changes the source to nothing (the map
-  // picker closes, the Position page is back) and writes no position.
+  // EST-422 / S542 X1: the Position mode is a setting that matters, so Save asks in the shared
+  // sheet. The point stays in g_ownPickLatE6/g_ownPickLonE6 until Apply; Cancel changes the source
+  // to nothing (the map picker closes, the Position page is back) and writes no position.
   g_ownPick = false;
-  g_ask.begin(om::ui::ConfirmKind::Position, 1, "a fixed point");
+  askChange(om::ui::ConfirmKind::Position, 1, "a fixed point");
   drawSettings();
 }
 
@@ -2782,15 +2787,23 @@ static void openSoundPicker(SoundEvent ev) {
   drawSettings();
 }
 
-// EST-422: the ONE door into the confirm sheet. It never changes a value: it puts the question on the
-// glass with the change's kind, its payload and the value the question quotes, and closes whatever
-// dropdown or choice was open under it (so a tap on the sheet cannot fall through to them). The
-// caller's own drawSettings() paints the sheet; Apply runs settingsApplyConfirmed().
-static void askChange(om::ui::ConfirmKind kind, int arg, const char* value) {
-  if (!g_ask.begin(kind, arg, value)) return;
+// S542 X1: the ONE door into the confirm sheet. It never changes a value: it puts the question on
+// the glass with the change's kind, its payload, the requested state for an ON/OFF row and the value
+// the question quotes, and closes whatever dropdown or choice was open under it (so a tap on the
+// sheet cannot fall through to them). The next frame draws the sheet as an overlay; Apply runs
+// applyConfirmed().
+static void askChange(om::ui::ConfirmKind kind, int arg, const char* value, bool on) {
+  if (!g_ask.begin(kind, arg, value, on)) return;
   g_setSelOpen = false;
   g_posChoice = false;
   Serial.printf("[set] confirm: kind %d\n", (int)kind);
+}
+
+// Every Settings ON/OFF Toggle row asks through this: the shared table gives the question's name and
+// the ConfirmKind (WifiSwitch/BtSwitch/KeyboardSwitch/Toggle), and `on` is the requested state.
+static void askToggle(uint16_t id, bool on) {
+  const om::ui::SettingsToggleInfo* t = om::ui::settingsToggleFor(id);
+  askChange(om::ui::confirmKindForAction(id), (int)id, t != nullptr ? t->name : "", on);
 }
 
 // One row's action. The id is the only thing the shell needs to know about a row.
@@ -2830,9 +2843,8 @@ static void handleSettingsRow(uint16_t id) {
     case A_Channels: setGo(SetPage::Channels); break;
     case A_Wifi:     setGo(SetPage::Wifi); break;
     case A_WifiToggle: {
-      // EST-422: a switch that matters, so the sheet asks first. The value does not move here.
-      const bool on = !om::wifiIsEnabled();
-      askChange(om::ui::ConfirmKind::WifiSwitch, on ? 1 : 0, on ? "on" : "off");
+      // S542 X1: every Settings ON/OFF toggle asks first. The value does not move here.
+      askToggle(A_WifiToggle, !om::wifiIsEnabled());
       break;
     }
     case A_WifiScan:
@@ -2845,9 +2857,7 @@ static void handleSettingsRow(uint16_t id) {
     case A_WifiSaved: setGo(SetPage::WifiSaved); break;
     case A_Bt:       setGo(SetPage::Bt); break;
     case A_BtToggle: {
-      // EST-422: asks first. The old toast rule stays in the apply below.
-      const bool on = !om::bleIsEnabled();
-      askChange(om::ui::ConfirmKind::BtSwitch, on ? 1 : 0, on ? "on" : "off");
+      askToggle(A_BtToggle, !om::bleIsEnabled());
       break;
     }
     case A_BtNewPin: {
@@ -2860,8 +2870,7 @@ static void handleSettingsRow(uint16_t id) {
     // loud but does not undo the switch). ON opens cardkb::begin()'s start window; OFF cancels a
     // window still running, closes the bus and drops the 5 V rail.
     case A_GroveKeyboard: {
-      const bool on = !g_kbEnabled;
-      askChange(om::ui::ConfirmKind::KeyboardSwitch, on ? 1 : 0, on ? "on" : "off");
+      askToggle(A_GroveKeyboard, !g_kbEnabled);
       break;
     }
     case A_Sound:    setGo(SetPage::Sound); break;
@@ -2870,11 +2879,8 @@ static void handleSettingsRow(uint16_t id) {
     // changes (the store's own rule), the live one restarts the count from now. Switching on leaves
     // the time at its saved value, which is 1 min on a fresh install (the ticket's default).
     case A_IdleAutoOff: {
-      const bool on = !g_idle.enabled();
-      const bool saved = g_idlePrefs.setEnabled(on);
-      g_idle.setEnabled(on, millis());
-      if (!saved) showToast("Auto-off setting not saved");
-      Serial.printf("[idle] screen auto-off %s, %s\n", on ? "on" : "off", g_idle.timeLabel());
+      // S542 X1 (R1): like every Settings toggle, ask first; the apply below flips both stores.
+      askToggle(A_IdleAutoOff, !g_idle.enabled());
       break;
     }
     case A_IdleTime: setGo(SetPage::AutoOff); break;
@@ -2883,9 +2889,7 @@ static void handleSettingsRow(uint16_t id) {
       setGo(SetPage::TimeEdit);
       break;
     case A_AdvertPos: {
-      const bool on = !om::meshAdvertPosPolicyGet();
-      om::meshAdvertPosPolicySet(on);
-      showToast(on ? "Position shared in adverts" : "Position not shared");
+      askToggle(A_AdvertPos, !om::meshAdvertPosPolicyGet());
       break;
     }
 
@@ -2894,8 +2898,8 @@ static void handleSettingsRow(uint16_t id) {
       showToast("Map recentred");
       break;
     case A_MapClear:
-      om::mapClearMarker();
-      showToast("Marker cleared");
+      // S542 X1 (R3): clearing the picked marker destroys a choice, so it asks in the one sheet.
+      askChange(om::ui::ConfirmKind::ClearMarker, 0, "");
       break;
     case A_RptrForget: {
       // Forget the open repeater, or the last remembered one when the tab has none open. EST-422: the
@@ -2908,8 +2912,7 @@ static void handleSettingsRow(uint16_t id) {
       break;
     }
     case A_RptrAuto:
-      om::rptrSetAutoLogin(!om::rptrAutoLogin());
-      showToast(om::rptrAutoLogin() ? "Auto-login on" : "Auto-login off");
+      askToggle(A_RptrAuto, !om::rptrAutoLogin());
       break;
     case A_RptrOpen:
       // EST-414: leave Settings and show the RPTR tab as it stands. The tab's own state is NOT reset,
@@ -2925,14 +2928,10 @@ static void handleSettingsRow(uint16_t id) {
       if (ch >= 0) openChannelPage(ch);
       return;
     case A_ChatEnabled:
-      if (ch >= 0) {
-        om::mcChannelSetEnabled(ch, !om::mcChannelEnabled(ch));
-      }
+      if (ch >= 0) askToggle(A_ChatEnabled, !om::mcChannelEnabled(ch));
       break;
     case A_ChatSound:
-      if (ch >= 0) {
-        om::mcChannelSetMuted(ch, !om::mcChannelMuted(ch));
-      }
+      if (ch >= 0) askToggle(A_ChatSound, om::mcChannelMuted(ch));
       break;
     case A_ChatRename:
       if (ch >= 0) {
@@ -2955,9 +2954,7 @@ static void handleSettingsRow(uint16_t id) {
     case A_ChatMenSound: openSoundPicker(SoundEvent::Mention); return;
 
     case A_SoundMaster:
-      om::sounds::setMasterOn(!om::sounds::masterOn());
-      om::sounds::save();
-      if (om::sounds::masterOn()) om::sounds::play(SoundEvent::Message, om::sounds::choice(SoundEvent::Message), true);
+      askToggle(A_SoundMaster, !om::sounds::masterOn());
       break;
     case A_SoundBoot: openSoundPicker(SoundEvent::Boot); return;
     case A_SoundMsg:  openSoundPicker(SoundEvent::Message); return;
@@ -2969,18 +2966,13 @@ static void handleSettingsRow(uint16_t id) {
     case A_SoundBatt: openSoundPicker(SoundEvent::LowBattery); return;
     case A_SoundClick: openSoundPicker(SoundEvent::Touch); return;
     case A_SoundTouch:
-      om::sounds::setTouchClicks(!om::sounds::touchClicks());
-      om::sounds::save();
-      if (om::sounds::touchClicks()) om::sounds::play(SoundEvent::Touch, om::sounds::choice(SoundEvent::Touch), true);
+      askToggle(A_SoundTouch, !om::sounds::touchClicks());
       break;
     case A_SoundDnd:
-      om::sounds::setDnd(!om::sounds::dnd());
-      om::sounds::save();
+      askToggle(A_SoundDnd, !om::sounds::dnd());
       break;
     case A_SoundWelcome:
-      om::sounds::setWelcome(!om::sounds::welcome());
-      om::sounds::save();
-      if (om::sounds::welcome()) om::sounds::play(SoundEvent::Boot, om::sounds::choice(SoundEvent::Boot), true);
+      askToggle(A_SoundWelcome, !om::sounds::welcome());
       break;
 
     case A_SoundPickUse: {
@@ -3027,10 +3019,10 @@ static void handleSettingsRow(uint16_t id) {
       setGo(SetPage::NameEdit);
       break;
     case A_ChanEnabled:
-      om::mcChannelSetEnabled(g_chanPage, !om::mcChannelEnabled(g_chanPage));
+      askToggle(A_ChanEnabled, !om::mcChannelEnabled(g_chanPage));
       break;
     case A_ChanSound:
-      om::mcChannelSetMuted(g_chanPage, !om::mcChannelMuted(g_chanPage));
+      askToggle(A_ChanSound, om::mcChannelMuted(g_chanPage));
       break;
     // S509: the channel's Region / scope. The three modes are the dots on the choice page; the
     // region name is typed in the shared keyboard sheet and picking Region with no name opens it,
@@ -3154,7 +3146,7 @@ static void handleSettingsStep(uint16_t id, int dir) {
       if (next == (int)g_radio.prefs().tx) break;   // already at the end: nothing to ask
       char v[16];
       snprintf(v, sizeof(v), "%d dBm", next);
-      g_ask.begin(om::ui::ConfirmKind::TxPower, next, v);
+      askChange(om::ui::ConfirmKind::TxPower, next, v);
       break;
     }
     case A_SoundVolume: {
@@ -3285,7 +3277,7 @@ static void settingsEditorOk() {
     if (s_setNameNode) {
       // EST-422: the node name is a setting that matters, so OK asks in the shared sheet and only its
       // Apply writes the name. Cancel leaves the page as it is and the stored name untouched.
-      g_ask.begin(om::ui::ConfirmKind::NodeName, 0, g_editBuf);
+      askChange(om::ui::ConfirmKind::NodeName, 0, g_editBuf);
     } else if (g_editNew) {
       if (g_addKind == 2) {   // join private: ask for the key next
         g_keyText[0] = 0;
@@ -3360,10 +3352,12 @@ static void settingsClearChannelMessages() {
   refreshChats();
 }
 
-// EST-422: the Apply side of the one shared confirm sheet. Every change that asked runs here, and only
-// here: Cancel and a tap outside never reach this function (ui/settings_actions.h confirmTap). Each
-// case is the code the row used to run straight from its tap, moved behind the sheet.
-static void settingsApplyConfirmed(om::ui::ConfirmKind kind, int arg, const char* value) {
+// S542 X1: the Apply side of the one shared confirm sheet. Every confirmed change in the app runs
+// here, and only here: Cancel, a tap outside the keys, CardKB Esc and a dropped ask never reach this
+// function. The red key on a destructive question is decided by ui/confirm_sheet.h; this switch
+// only performs what the user confirmed. ONE feedback: a toggle leaves its row visibly changed (no
+// extra toast); a destructive/chooser action that the screen cannot show gets its one toast.
+static void applyConfirmed(om::ui::ConfirmKind kind, int arg, bool on, const char* value) {
   switch (kind) {
     case om::ui::ConfirmKind::Preset:
       if (arg == om::ui::kRadioCustomPreset) {
@@ -3420,23 +3414,16 @@ static void settingsApplyConfirmed(om::ui::ConfirmKind kind, int arg, const char
       break;
     }
     case om::ui::ConfirmKind::WifiSwitch:
-      om::wifiSetEnabled(arg != 0);
-      showToast(arg != 0 ? "Wi-Fi on" : "Wi-Fi off");
+      // The row shows the new Wi-Fi state; no second feedback.
+      om::wifiSetEnabled(on);
       break;
-    case om::ui::ConfirmKind::BtSwitch: {
-      const bool on = arg != 0;
+    case om::ui::ConfirmKind::BtSwitch:
+      // The start guard may refuse (not enough internal RAM) and posts its own notice; the row
+      // shows the real state either way.
       om::bleSetEnabled(on);
-      // EST-357: the start guard may have refused (not enough internal RAM); its own notice already
-      // carries the numbers, so "Bluetooth on" must not overwrite it with a claim that is not true.
-      if (!on) {
-        showToast("Bluetooth off");
-      } else if (om::bleIsEnabled()) {
-        showToast("Bluetooth on");
-      }
       break;
-    }
     case om::ui::ConfirmKind::KeyboardSwitch: {
-      g_kbEnabled = arg != 0;
+      g_kbEnabled = on;
       const bool saved = mapLayerPrefWrite(nullptr, "grovekb", g_kbEnabled);
       if (!saved) showToast("Keyboard setting not saved");
       Serial.printf("[kb] switch %s (saved=%d)\n", g_kbEnabled ? "on" : "off", saved ? 1 : 0);
@@ -3461,10 +3448,91 @@ static void settingsApplyConfirmed(om::ui::ConfirmKind kind, int arg, const char
     case om::ui::ConfirmKind::ClearMessages:
       settingsClearChannelMessages();
       break;
+    case om::ui::ConfirmKind::ClearMarker:
+      // The Map screen is not visible from Settings, so the toast is the one feedback.
+      om::mapClearMarker();
+      showToast("Marker cleared");
+      break;
+    case om::ui::ConfirmKind::RemoveContact:
+      // Nodes owns the contact list and the node sheet; it closes the sheet and shows "Contact removed".
+      om::nodes_tab::removeConfirmed(value);
+      break;
+    case om::ui::ConfirmKind::Toggle:
+      // Every other Settings ON/OFF row. There is no second feedback: the row redraws in its new
+      // state (the sound toggles still play their test sound when switched on).
+      switch ((uint16_t)arg) {
+        case A_IdleAutoOff: {
+          const bool saved = g_idlePrefs.setEnabled(on);
+          g_idle.setEnabled(on, millis());
+          if (!saved) showToast("Auto-off setting not saved");
+          Serial.printf("[idle] screen auto-off %s, %s\n", on ? "on" : "off", g_idle.timeLabel());
+          break;
+        }
+        case A_AdvertPos:
+          om::meshAdvertPosPolicySet(on);
+          break;
+        case A_ChatEnabled: {
+          const int ch = settingsChatChannel();
+          if (ch >= 0) om::mcChannelSetEnabled(ch, on);
+          break;
+        }
+        case A_ChatSound: {
+          const int ch = settingsChatChannel();
+          if (ch >= 0) om::mcChannelSetMuted(ch, !on);
+          break;
+        }
+        case A_ChanEnabled:
+          om::mcChannelSetEnabled(g_chanPage, on);
+          break;
+        case A_ChanSound:
+          om::mcChannelSetMuted(g_chanPage, !on);
+          break;
+        case A_RptrAuto:
+          om::rptrSetAutoLogin(on);
+          break;
+        case A_SoundMaster:
+          om::sounds::setMasterOn(on);
+          om::sounds::save();
+          if (on) om::sounds::play(SoundEvent::Message, om::sounds::choice(SoundEvent::Message), true);
+          break;
+        case A_SoundTouch:
+          om::sounds::setTouchClicks(on);
+          om::sounds::save();
+          if (on) om::sounds::play(SoundEvent::Touch, om::sounds::choice(SoundEvent::Touch), true);
+          break;
+        case A_SoundDnd:
+          om::sounds::setDnd(on);
+          om::sounds::save();
+          break;
+        case A_SoundWelcome:
+          om::sounds::setWelcome(on);
+          om::sounds::save();
+          if (on) om::sounds::play(SoundEvent::Boot, om::sounds::choice(SoundEvent::Boot), true);
+          break;
+        default:
+          break;
+      }
+      break;
     case om::ui::ConfirmKind::None:
     default:
       break;
   }
+}
+
+// S542 X1: one answer from the one confirm sheet (touch key, CardKB Enter/Esc, or a tap). The ask
+// is closed BEFORE applyConfirmed runs, so any redraw a toast or the action requests paints the
+// screen and not the sheet again. The caller redraws once after this returns.
+static void confirmAnswer(om::ui::ConfirmSheetHit hit) {
+  if (!g_ask.open) return;
+  om::ui::ConfirmAsk answered = g_ask;   // answer() closes g_ask; arg/on/value stay readable here
+  const om::ui::ConfirmKind k = g_ask.answer(hit);
+  if (k != om::ui::ConfirmKind::None) {
+    Serial.printf("[set] confirm: apply kind %d\n", (int)k);
+    applyConfirmed(k, answered.arg, answered.on, answered.value);
+  } else {
+    Serial.println("[set] confirm: cancelled");
+  }
+  redrawCurrentScreen();
 }
 
 // A tap on a settings page. All rectangles come from the view the drawing used.
@@ -3477,21 +3545,8 @@ static void handleSettingsTap(int x, int y) {
   buildSettingsRows();
   const om::ui::SettingsView v = settingsView();
 
-  // EST-422: the ONE confirm sheet is the highest layer and owns every tap, including Back and the
-  // rows behind it. Cancel and a tap outside the box change NOTHING and are consumed.
-  if (g_ask.open) {
-    const om::ui::SettingsModalHit h = om::ui::settingsAskHit(v, x, y);
-    om::ui::ConfirmAsk answered = g_ask;   // answer() closes g_ask; arg/value stay readable here
-    const om::ui::ConfirmKind k = g_ask.answer(h);
-    if (k != om::ui::ConfirmKind::None) {
-      Serial.printf("[set] confirm: apply kind %d\n", (int)k);
-      settingsApplyConfirmed(k, answered.arg, answered.value);
-    } else {
-      Serial.println("[set] confirm: cancelled");
-    }
-    drawSettings();
-    return;
-  }
+  // S542 X1: the app-wide confirm sheet is handled at the top of handleTap() before this function
+  // is reached, so no Settings tap can ever fall through it.
 
   // EST-392: the Position choice owns every tap while it is down, Back and the row above it
   // included. GPS asks in the shared sheet; Fixed opens EST-384's map picker exactly as before; a tap
@@ -3818,6 +3873,7 @@ void setup() {
     nodesHost.screenVisible = appNodesVisible;
     nodesHost.openDm = appOpenDm;
     nodesHost.showTab = appShowTab;
+    nodesHost.askConfirm = askChange;   // S542 X1: Nodes Remove contact asks in the one sheet
     om::nodes_tab::begin(nodesHost, g_nodes, g_nodesShown, g_contactScratch);
   }
   om::printMemLine("boot (before Wi-Fi, before BLE)");
@@ -4187,20 +4243,19 @@ static bool pressTargetAt(int x, int y, om::ui::PressTarget* out) {
   *out = om::ui::PressTarget{};
   const om::ui::Layout& L = om::ui::l2();
 
+  // S542 X1: THE confirm sheet is the highest layer on EVERY screen: only its two kTapMin key
+  // rectangles are targets (tap rect == pressed rect), and a press outside the box is the consumed
+  // Cancel with no pressed look at all.
+  if (g_ask.open) {
+    const om::ui::ConfirmSheetLayout m = om::ui::confirmSheetLayoutFor(L.width, L.height);
+    *out = om::ui::pressTargetForConfirmSheet(m, x, y);
+    return out->valid();
+  }
+
   if (g_settings) {
     // The own-position picker owns every tap while it is up.
     if (g_ownPick) {
       *out = om::ui::pressTargetForRptrMapPick(om::ui::rptrMapPickLayoutFor(L, true), x, y);
-      return out->valid();
-    }
-    // The confirm sheet is the highest layer: only its two keys are targets, and a press outside the
-    // box is the consumed Cancel.
-    if (g_ask.open) {
-      const om::ui::SettingsView v = settingsView();
-      const om::ui::SettingsModalLayout m = om::ui::settingsModalLayoutFor(L.width, L.height);
-      const bool confirm =
-          om::ui::settingsAskHit(v, x, y) == om::ui::SettingsModalHit::Confirm;
-      *out = om::ui::pressTargetForModalKey(confirm, m.cancel, m.confirm, x, y);
       return out->valid();
     }
     buildSettingsRows();
@@ -4353,6 +4408,16 @@ static void pressArmAt(int x, int y) {
 static void handleTap(int x, int y, bool longPress) {
   Serial.printf("[tap] %d,%d\n", x, y);
   om::sounds::playClick();
+
+  // S542 X1: THE one confirm sheet is the topmost layer on every screen. A release on one of its
+  // two keys confirms or cancels; a press outside was already cancelled and spent on the PRESS (so
+  // it never reaches here), and an Outside hit here is still Cancel with nothing behind it.
+  if (g_ask.open) {
+    const om::ui::ConfirmSheetLayout m =
+        om::ui::confirmSheetLayoutFor(om::ui::kScreenW, om::ui::kScreenH);
+    confirmAnswer(om::ui::confirmSheetHitAt(m, x, y));
+    return;
+  }
 
   // New Nodes tab: the tab bar, the gear and the row bands all come from the same Layout rects
   // that drew them. Nothing here repeats a coordinate.
@@ -4637,6 +4702,17 @@ static void cardKbKey(uint8_t code) {
   if (k.action == om::cardkb::Action::Ignored) {
     ++g_kbIgnored;
     Serial.printf("[kb] ignored code 0x%02X (%lu)\n", (unsigned)code, (unsigned long)g_kbIgnored);
+    return;
+  }
+  // S542 X1: the one confirm sheet owns the keyboard while it is open. Enter = Confirm, Esc =
+  // Cancel; every other key is swallowed here, BEFORE any editor route, so nothing can reach the
+  // hidden editor behind the sheet (I45).
+  if (g_ask.open) {
+    if (k.action == om::cardkb::Action::Enter) {
+      confirmAnswer(om::ui::ConfirmSheetHit::Confirm);
+    } else if (k.action == om::cardkb::Action::Esc) {
+      confirmAnswer(om::ui::ConfirmSheetHit::Cancel);
+    }
     return;
   }
   if (g_tab == 1 && !g_settings && g_kb.open) {
@@ -5038,7 +5114,7 @@ void loop() {
     }
     if (strcmp(shownClock, clockText) != 0) {
       snprintf(shownClock, sizeof(shownClock), "%s", clockText);
-      if (om::ui::statusClockCellShown(g_screenOn, g_change.active(), g_settings && g_ask.open))
+      if (om::ui::statusClockCellShown(g_screenOn, g_change.active(), g_ask.open))
         repaintStatusClockCell();
     }
   }
@@ -5537,9 +5613,25 @@ void loop() {
       redrawCurrentScreen();   // the frame without the toast
       Serial.printf("[tap] %d,%d dismissed the toast, gesture spent\n", (int)x, (int)y);
     }
+    // S542 X1: THE confirm sheet owns every press while it is open. A press outside its two keys is
+    // Cancel and is consumed on the PRESS (the whole gesture is spent; nothing behind it is held,
+    // dragged or tapped); a press on a key is left for the ordinary press look and release path.
+    if (!g_spent && g_ask.open) {
+      const om::ui::ConfirmSheetLayout m =
+          om::ui::confirmSheetLayoutFor(om::ui::kScreenW, om::ui::kScreenH);
+      if (om::ui::confirmCancelOnPress(m, x, y)) {
+        g_ask.close();
+        Serial.printf("[tap] %d,%d away from the confirm sheet: cancelled, gesture spent\n", (int)x,
+                      (int)y);
+        g_spent = true;
+        g_drag = true;
+        g_acted = true;
+        redrawCurrentScreen();
+      }
+    }
     // EST-342 / EST-411: a press that begins on a Nodes ROW arms the long-press rule; the test
-    // and the timing live in screens/nodes_tab.cpp.
-    if (!g_spent) om::nodes_tab::holdPress((int)x, (int)y, millis());
+    // and the timing live in screens/nodes_tab.cpp. A press on the confirm sheet never arms behind it.
+    if (!g_spent && !g_ask.open) om::nodes_tab::holdPress((int)x, (int)y, millis());
     // EST-339, the one rule for every overlay on the Chat tab: a new press INSIDE the overlay on top
     // is an ordinary gesture; a press OUTSIDE it closes the overlay on this press and spends the whole
     // gesture (its drag and its release included), so nothing behind the overlay is pressed. Only the
@@ -5552,7 +5644,7 @@ void loop() {
       outsideOverlay = (op.overlay != om::ui::ChatOverlay::None && !op.inside);
       overlay = op.overlay;
     }
-    if (!g_spent) {
+    if (!g_spent && !g_ask.open) {
       g_spent = g_dismiss.onPress(outsideOverlay);
       if (g_spent) {
         const bool closed = closeChatOverlay(overlay);
@@ -5565,7 +5657,7 @@ void loop() {
     }
     // EST-342: a press outside the Nodes long-press sheet closes it and spends its gesture, the same
     // rule the chat overlays follow, so nothing behind the sheet is scrolled or tapped.
-    if (!g_spent && om::nodes_tab::closeSheetAwayFrom((int)x, (int)y)) {
+    if (!g_spent && !g_ask.open && om::nodes_tab::closeSheetAwayFrom((int)x, (int)y)) {
       g_spent = true;
       g_drag = true;
       g_acted = true;
@@ -5573,7 +5665,7 @@ void loop() {
     // EST-346: a press on s, c or z on the LETTERS page arms the accent hold (the same LongPress rule
     // the node menu uses). The letter is fixed at the press, so the shift state cannot change under a
     // finger; the bubble appears when the hold passes the threshold and the release enters it.
-    if (!g_spent && g_tab == 1 && !g_settings && g_kb.open && !g_kb.emoji() &&
+    if (!g_spent && !g_ask.open && g_tab == 1 && !g_settings && g_kb.open && !g_kb.emoji() &&
         !g_kb.nums() && !g_selector && g_bubMenuSeq == 0) {
       const om::ui::ChatLayout kg =
           om::ui::chatLayoutFor(om::ui::l2(), true, g_replySeq != 0, false, false);
@@ -5597,8 +5689,8 @@ void loop() {
     }
     // EST-352: the same hold on a Settings text editor's sheet. Only a field that accepts accents
     // offers it (a name does, a base64 key does not), and only on the letters page, where s/c/z are.
-    if (!g_spent && g_settings && g_setEditor != om::ui::SettingsEditor::None && !g_setEditNums &&
-        om::ui::keyboardAccents(settingsEditField())) {
+    if (!g_spent && !g_ask.open && g_settings && g_setEditor != om::ui::SettingsEditor::None &&
+        !g_setEditNums && om::ui::keyboardAccents(settingsEditField())) {
       const om::ui::KeyboardField field = settingsEditField();
       const om::ui::ChatLayout kg =
           om::ui::chatLayoutFor(om::ui::l2(), true, false, false, false, field);
@@ -5647,7 +5739,7 @@ void loop() {
     // EST-346: on the keyboard the same rule holds a s/c/z key: past the threshold the bubble appears
     // (and the plain letter is NOT typed), and the release enters the accented letter.
     bool accentFired = false;
-    if (!g_spent && !g_acted && g_keyHoldArmed) {
+    if (!g_spent && !g_ask.open && !g_acted && g_keyHoldArmed) {
       if (g_drag) {
         g_keyHold.reset();
       } else if (g_keyHold.update((int)x, (int)y, millis())) {
@@ -5666,20 +5758,22 @@ void loop() {
         }
       }
     }
-    if (!accentFired && !g_spent && !g_acted && om::nodes_tab::holdArmed()) {
+    if (!accentFired && !g_spent && !g_ask.open && !g_acted && om::nodes_tab::holdArmed()) {
       if (g_drag) {
         om::nodes_tab::holdReset();
       } else if (om::nodes_tab::holdUpdate((int)x, (int)y, millis())) {
         g_acted = true;
         handleTap(x, y, true);
       }
-    } else if (!accentFired && !g_spent && !g_drag && !g_acted &&
+    } else if (!accentFired && !g_spent && !g_ask.open && !g_drag && !g_acted &&
                (millis() - g_downMs) >= 450) {
       g_acted = true;
       handleTap(x, y, true);
     }
     if (g_drag && !g_spent) {
-      if (g_settings && g_posChoice) {
+      if (g_ask.open) {
+        // S542 X1: the confirm sheet owns the gesture; nothing behind it scrolls or pans.
+      } else if (g_settings && g_posChoice) {
         // EST-392: the Position choice owns the gesture. There is nothing to scroll inside a
         // two-row panel, and the page must not slide under it either.
       } else if (g_settings && g_setSelOpen) {

@@ -58,6 +58,8 @@ struct NodeMenuRow {
   // EST-400: the value is gold (a state that is ON). An explicit flag, because the drawing used to
   // test `value[0] == 'o' && value[1] == 'n'`, so any value beginning "on" was drawn as a state.
   bool valueAccent = false;
+  // S542 X1: a destructive row (Remove contact) is drawn danger red and opens the one confirm sheet.
+  bool danger = false;
 };
 
 // One node's facts, filled by the shell from the contact table.
@@ -68,7 +70,6 @@ struct NodeMenuContext {
   bool pathKnown = false;     // ContactInfo::out_path_len != OUT_PATH_UNKNOWN
   bool favourite = false;
   bool rptrTabExists = false; // this build has an RPTR tab
-  bool removeArmed = false;   // the two-step remove: the first tap renames the row
 };
 
 // The rows in the mock's order. Returns 0..kMaxNodeMenuRows.

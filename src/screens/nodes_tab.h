@@ -15,6 +15,7 @@
 #include <stdint.h>
 
 #include "mesh_link.h"
+#include "ui/confirm_sheet.h"
 #include "ui/press.h"
 #include "ui/screen_nodes.h"
 #include "ui/tab_bar.h"
@@ -38,6 +39,9 @@ struct Host {
   // its one page switch (showTab()) stay in main.cpp and are reached through these two.
   bool (*openDm)(const char*) = nullptr;
   void (*showTab)(int) = nullptr;
+  // S542 X1: ask the shell's one confirm sheet (Remove contact). The sheet is drawn as a frame
+  // overlay over the Nodes frame; the shell calls removeConfirmed() when the user confirms.
+  void (*askConfirm)(ui::ConfirmKind, int, const char*, bool) = nullptr;
 };
 
 // `items` is the PSRAM row buffer, `scratch` the one contact-table copy and `shown` the filtered buffer
@@ -65,6 +69,9 @@ void noteNewNode();            // a contact was added by an advert
 void refresh();                // refreshNodes(), for the USB commands
 void selectByName(const char* name);              // Chat > Node details
 void setTrace(const ui::TraceView& tv, const char* title);   // a trace's hops came back
+// S542 X1: the confirmed Remove contact (the one confirm sheet's Remove key). Closes the node
+// menu, removes the contact from MeshCore's table and refreshes the list; the shell redraws.
+void removeConfirmed(const char* name);
 
 // The loop's gesture hooks. The shell keeps the press/release latches and the 60 ms frame clock;
 // these touch only the tab's own state.

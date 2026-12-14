@@ -208,11 +208,13 @@ static void testNodeMenu() {
   CHECK(rows[0].action == NodeAction::Info);
   CHECK(findRow(rows, n, NodeAction::Ping) < 0);
 
-  // The two-step remove renames its own row, so the second tap is deliberate.
-  c.removeArmed = true;
+  // S542 X1: the two-tap "Remove: tap again" state is gone. Remove contact is always one danger-red
+  // row that opens the one confirm sheet, and Favourite still shows its state.
   n = nodeMenuRows(c, rows, kMaxNodeMenuRows);
-  CHECK(strcmp(rows[findRow(rows, n, NodeAction::RemoveContact)].label, "Remove: tap again") == 0);
-  c.removeArmed = false;
+  const int rm = findRow(rows, n, NodeAction::RemoveContact);
+  CHECK(rm >= 0);
+  CHECK(strcmp(rows[rm].label, "Remove contact") == 0);
+  CHECK(rows[rm].danger);
   c.favourite = true;
   n = nodeMenuRows(c, rows, kMaxNodeMenuRows);
   CHECK(strcmp(rows[findRow(rows, n, NodeAction::Favourite)].value, "on") == 0);

@@ -5,7 +5,7 @@
 // which are "nodes". Every star twinkles on its own slow sine (period 1.5-4 s, brightness 25-100 %).
 // A shooting star crosses from one node to ANOTHER: a bright white-cyan head with an ~80 px tail,
 // ~120 px/s, at most two in the air. When it lands, that node gives a warm-amber ring pulse
-// (radius 3 -> 16 px, fading over 600 ms). The arrival also feeds the old end rule.
+// (radius 3 -> 16 px, fading over 600 ms). The arrival is visual only since S542 V.
 //
 // Everything a host test can prove lives here, without Arduino or LovyanGFX:
 //   * the node table (9 nodes, none under the text plate) and the starfield builder (same seed ->
@@ -15,7 +15,7 @@
 //     250-600 ms after a landing), its speed and its 8-step fading trail,
 //   * the arrival ring (radius/opacity monotonic, 600 ms),
 //   * the 33 ms frame limiter,
-//   * the HOLD end rule (>= 1500 ms of HOLD AND an arrival after that, <= 2500 ms, a tap ends it at
+//   * the HOLD end rule (fixed kHoldAfterSoundMs = 2000 ms from the hold start; a tap ends it at
 //     once) and the release wait that keeps the ending finger off the first screen,
 //   * the text layout and its conservative width table (both strings fit 320 px with a margin).
 //
@@ -31,13 +31,11 @@ namespace splash {
 
 // --------------------------------------------------------------------------------------------- timing
 constexpr uint32_t kFrameMs = 33;           // one splash frame at ~30 fps
-// S541 round S: the hold after setup() owns its own clock. setup() can take seconds, so the old
-// "shown since the first frame" rule could be over before the hold began and the picture ended at
-// once. The hold now guarantees kMinAnimMs of animation counted from the moment the hold starts,
-// ends at the first arrival after that mark, and never runs past kMaxHoldMs.
-constexpr uint32_t kMinAnimMs = 1500;       // the shortest the hold animates
-constexpr uint32_t kMaxHoldMs = 2500;       // the hold's hard end
-constexpr uint32_t kReleaseWaitMs = 1000;   // a touch that ends the splash waits for its release
+// S542 round V: the hold after setup() owns its own clock and runs exactly kHoldAfterSoundMs,
+// counted from the moment splashHold() starts (the welcome sound is triggered there), whether the
+// sound is on or off. No trace arrival can shorten or extend it; a tap/key still ends it at once.
+constexpr uint32_t kHoldAfterSoundMs = 2000;  // the fixed hold after setup / welcome sound
+constexpr uint32_t kReleaseWaitMs = 1000;     // a touch that ends the splash waits for its release
 
 // --------------------------------------------------------------------------------------------- text
 // The two strings and the conservative advances. The measured DejaVu Sans advances are title
@@ -483,15 +481,13 @@ inline void advance(State& s, uint32_t now) {
 }
 
 // --------------------------------------------------------------------------------------------- end
-// The splash may end when a tap/key arrived, or when the HOLD has run >= kMinAnimMs AND a shooting
-// star landed after that mark, or at kMaxHoldMs whatever the animation is doing. `holdStartMs` is
-// the moment the shell entered its post-setup hold, never the first frame: setup() can take seconds.
+// S542 V: the splash ends when a tap/key arrived, or exactly kHoldAfterSoundMs after the hold
+// began. `holdStartMs` is the moment the shell entered its post-setup hold, never the first
+// frame: setup() can take seconds. Trace arrivals no longer affect the end rule.
 inline bool mayEnd(const State& s, uint32_t now, uint32_t holdStartMs, bool tapped) {
+  (void)s;
   if (tapped) return true;
-  const uint32_t held = (uint32_t)(now - holdStartMs);
-  if (held >= kMaxHoldMs) return true;
-  if (held < kMinAnimMs) return false;
-  return (int32_t)(s.lastArrivalMs - (uint32_t)(holdStartMs + kMinAnimMs)) >= 0;
+  return (uint32_t)(now - holdStartMs) >= kHoldAfterSoundMs;
 }
 
 // S4: a touch that ended the splash may still be on the glass (or its DOWN may still be queued for

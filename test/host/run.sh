@@ -814,10 +814,11 @@ g++ -std=c++17 -Wall -Wextra -Werror -O2 -I ../../src test_s541_follow.cpp \
   ../../src/ui/map_chrome.cpp ../../src/ui/map_follow.cpp -o "$BIN75Q"
 "$BIN75Q"
 
-# S541 round R: the boot splash's pure half. The hand-placed mesh's chains are valid (every hop a
-# link, 2-4 links), the scheduler keeps 2-4 traces in flight and is deterministic with a seed, a
-# reached node flashes, the 33 ms frame limiter (with the uptime wrap), the end rule (1000 ms must
-# NOT end; 1800 ms needs an arrival after the mark; 3000 ms ends whatever happens; a tap ends at
-# once), and the text layout fits 320 px with the margin.
+# S541 rounds R/S/T + S542 round V: the boot splash's pure half. 50-star deep-space field with 9
+# nodes, <= 2 shooting stars in flight, deterministic with a seed, rings, the 33 ms frame limiter
+# (with the uptime wrap), the V end rule (exactly 2000 ms kHoldAfterSoundMs; 1999 must NOT end; a
+# tap ends at once; arrivals no longer matter), the S4 release wait, the text layout fitting 320 px
+# with the margin, and the V source checks (welcome sound in splashHold not the audio step, the
+# Settings toggle still plays it, the 3000 ms cap, and the swapped title colours).
 g++ -std=c++17 -Wall -Wextra -Werror -O2 -I ../../src test_s541_splash.cpp -o "$BIN76"
 "$BIN76"

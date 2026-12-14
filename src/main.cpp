@@ -3685,19 +3685,22 @@ static void bootStepsLog() {
   Serial.println(line);
 }
 
-// S541 S: hold the splash after setup(). The end rule lives in splash_logic.h and is counted from
-// THIS moment (>= 1500 ms of hold AND a trace arrived after that mark, <= 2500 ms, a tap/key at
-// once), so a setup() that took seconds can no longer eat the animation. Here the USB reader keeps
-// running, so tools/cmd.py's command 1.5 s after the port opens is answered during the hold, and the
-// Wake button and a Grove key also end it.
-static void splashHold() {
-  // Review (Claude): an independent hard cap on the boot path. The end rule is time-based already
-  // (kMaxHoldMs), but a device that cannot finish booting is the worst failure there is. 4000 ms is
-  // still above kMaxHoldMs, so the new rule needs no raise.
+// S542 V: hold the splash after setup(). The end rule lives in splash_logic.h and is counted from
+// THIS moment: exactly kHoldAfterSoundMs (2000 ms) from the start of this hold, whether the sound
+// is on or off, or a tap/key at once. The welcome sound is triggered here, once setup is done and
+// the app is ready; the audio init stays at its own step. Here the USB reader keeps running, so
+// tools/cmd.py's command 1.5 s after the port opens is answered during the hold, and the Wake
+// button and a Grove key also end it.
+static void splashHold(bool audioOk) {
   const uint32_t holdStart = millis();
+  // V1: the welcome sound starts with the hold; if audio failed at its init there is nothing to play.
+  if (audioOk && om::sounds::welcome()) om::sounds::playWelcome();
+  // Review (Claude): an independent hard cap on the boot path. The end rule is time-based already
+  // (kHoldAfterSoundMs), but a device that cannot finish booting is the worst failure there is.
+  // S542 V: lowered from 4000 to 3000 ms, still 1000 ms above the 2000 ms hold.
   bool touchDown = false;
   for (;;) {
-    if (om::ui::splash::done(holdStart) || (uint32_t)(millis() - holdStart) > 4000) break;
+    if (om::ui::splash::done(holdStart) || (uint32_t)(millis() - holdStart) > 3000) break;
     om::ui::splash::tick();
     om::otaPoll();
     om::otaCommandPoll();
@@ -3912,7 +3915,7 @@ void setup() {
   Serial.printf("[audio] %s\n", audioOk ? "ok" : "FAILED");
   if (audioOk) {
     om::audioVolume(om::sounds::volume());
-    if (om::sounds::welcome()) om::sounds::playWelcome();
+    // S542 V: the welcome sound moved to the start of splashHold(), after setup.
   }
   bootStep("audio");
   // A frame between audio and the radio: their two inits are separate blocking calls.
@@ -4011,9 +4014,9 @@ void setup() {
   bootStep("plog");
   // S541 S1: the one per-step line, before the hold it explains.
   bootStepsLog();
-  // S541 R/S: the splash has been animating through setup; it now gets its own 1500-2500 ms, then
-  // the normal first screen draws exactly as before.
-  splashHold();
+  // S542 V: the splash has been animating through setup; the welcome sound plays and the picture
+  // holds for its fixed 2000 ms, then the normal first screen draws exactly as before.
+  splashHold(audioOk);
   om::nodes_tab::draw();
   // EST-355: the first screen is on the glass now, so its brightness is known before the first
   // change is asked for.

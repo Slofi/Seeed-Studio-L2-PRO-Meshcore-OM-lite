@@ -1,12 +1,15 @@
-// S541 rounds R + S + T: the boot splash's pure half (written by DeepSeek, 2026-12-13).
+// S541 rounds R + S + T, S542 round V: the boot splash's pure half (written by DeepSeek,
+// 2026-12-13/14).
 // C++: the 9 fixed nodes are spread and never under the text plate; the starfield is identical for
 // the same seed (and the boot layout seed is fixed); twinkle brightness stays in [64, 255]; the
 // shooting-star scheduler keeps at most 2 in the air, always node -> another node, outside the
 // text plate, at ~120 px/s, with a 250-600 ms gap after a landing; a landing signals an arrival and
 // starts a ring; the ring grows from 3 to 16 px and fades monotonically; the 8 trail segments are
-// strictly brighter and thicker toward the head; the 33 ms frame limiter, the HOLD end rule, the S4
-// release wait, the text layout, a source scan for the old splash colours, and a source check that
-// every splash::tick() call is outside an I2cBusGuard block.
+// strictly brighter and thicker toward the head; the 33 ms frame limiter, the V hold end rule (exact
+// 2000 ms, tap at once, arrivals no longer matter), the S4 release wait, the text layout, a source
+// scan for the old splash colours, a source check that every splash::tick() call is outside an
+// I2cBusGuard block, and the V source checks (welcome sound in splashHold not the audio step, the
+// Settings toggle still plays it, and the two title colours swapped).
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
@@ -123,6 +126,153 @@ static int scanForbiddenColours(const char* path) {
     }
   }
   return fails;
+}
+
+// S542 V: read a source file with // comments stripped, so a comment can never satisfy or trip a
+// wiring check.
+static std::vector<std::string> readSource(const char* path) {
+  std::vector<std::string> lines;
+  std::ifstream in(path);
+  if (!in) return lines;
+  std::string raw;
+  while (std::getline(in, raw)) {
+    const size_t comment = raw.find("//");
+    if (comment != std::string::npos) raw = raw.substr(0, comment);
+    lines.push_back(raw);
+  }
+  return lines;
+}
+
+static int findLine(const std::vector<std::string>& lines, const char* needle, int from = 0) {
+  const std::string n(needle);
+  for (int i = from; i < (int)lines.size(); ++i) {
+    if (lines[i].find(n) != std::string::npos) return i;
+  }
+  return -1;
+}
+
+static std::string joinLines(const std::vector<std::string>& lines, int from, int to) {
+  std::string out;
+  for (int i = from; i >= 0 && i <= to && i < (int)lines.size(); ++i) {
+    out += lines[i];
+    out += '\n';
+  }
+  return out;
+}
+
+// S542 V1 source check: the welcome sound is played at the start of splashHold() (only when audio
+// is up and the Welcome switch is on), NOT at the audio step any more, and the Settings Welcome
+// toggle still plays the same Boot event at once. Also pins the independent 3000 ms boot cap.
+static int scanSplashSoundWiring() {
+  static const char* kMain = "../../src/main.cpp";
+  const std::vector<std::string> lines = readSource(kMain);
+  if (lines.empty()) {
+    printf("FAIL source check: cannot open %s\n", kMain);
+    return 1;
+  }
+  int fails = 0;
+
+  const int h0 = findLine(lines, "static void splashHold(");
+  int h1 = -1;
+  if (h0 >= 0) {
+    for (int i = h0 + 1; i < (int)lines.size(); ++i) {
+      if (!lines[i].empty() && lines[i][0] == '}') {
+        h1 = i;
+        break;
+      }
+    }
+  }
+  if (h0 < 0 || h1 < 0) {
+    printf("FAIL %s: splashHold() not found\n", kMain);
+    ++fails;
+  } else {
+    const std::string hold = joinLines(lines, h0, h1);
+    if (hold.find("om::sounds::welcome()") == std::string::npos ||
+        hold.find("om::sounds::playWelcome()") == std::string::npos ||
+        hold.find("audioOk") == std::string::npos) {
+      printf("FAIL %s:%d the welcome sound is not played from splashHold (audioOk && welcome -> "
+             "playWelcome)\n",
+             kMain, h0 + 1);
+      ++fails;
+    }
+    if (hold.find("(uint32_t)(millis() - holdStart) > 3000") == std::string::npos) {
+      printf("FAIL %s: splashHold's independent boot cap is not 3000 ms\n", kMain);
+      ++fails;
+    }
+  }
+
+  const int a0 = findLine(lines, "const bool audioOk = om::audioBegin();");
+  const int a1 = a0 >= 0 ? findLine(lines, "bootStep(\"audio\");", a0) : -1;
+  if (a0 < 0 || a1 < 0) {
+    printf("FAIL %s: audio step not found\n", kMain);
+    ++fails;
+  } else if (joinLines(lines, a0, a1).find("playWelcome") != std::string::npos) {
+    printf("FAIL %s:%d playWelcome() is still in the audio step\n", kMain, a0 + 1);
+    ++fails;
+  }
+
+  const int t0 = findLine(lines, "case A_SoundWelcome:");
+  const int t1 = t0 >= 0 ? findLine(lines, "break;", t0) : -1;
+  if (t0 < 0 || t1 < 0) {
+    printf("FAIL %s: A_SoundWelcome toggle not found\n", kMain);
+    ++fails;
+  } else {
+    const std::string tog = joinLines(lines, t0, t1);
+    if (tog.find("om::sounds::welcome()") == std::string::npos ||
+        tog.find("om::sounds::play(SoundEvent::Boot, om::sounds::choice(SoundEvent::Boot), true)") ==
+            std::string::npos) {
+      printf("FAIL %s:%d the Settings Welcome toggle no longer plays the boot sound at once\n",
+             kMain, t0 + 1);
+      ++fails;
+    }
+  }
+  return fails;
+}
+
+// S542 V3 source check: the two text colours are swapped — "OM Lite" mint (kSplashMint) and
+// "DON'T PANIC" the old title's gold (kAcc) — by finding each drawString and its nearest preceding
+// setTextColor.
+static int scanSplashTextColours() {
+  static const char* kFile = "../../src/ui/boot_splash.cpp";
+  const std::vector<std::string> lines = readSource(kFile);
+  if (lines.empty()) {
+    printf("FAIL source check: cannot open %s\n", kFile);
+    return 1;
+  }
+  auto colorBefore = [&](const char* text) -> std::string {
+    int at = -1;
+    for (int i = 0; i < (int)lines.size(); ++i) {
+      if (lines[i].find("drawString(") != std::string::npos &&
+          lines[i].find(text) != std::string::npos) {
+        at = i;
+        break;
+      }
+    }
+    if (at < 0) return std::string();
+    for (int i = at - 1; i >= 0; --i) {
+      const size_t p = lines[i].find("setTextColor(");
+      if (p == std::string::npos) continue;
+      const size_t open = p + strlen("setTextColor(");
+      const size_t close = lines[i].find(')', open);
+      if (close == std::string::npos) return std::string();
+      std::string arg = lines[i].substr(open, close - open);
+      size_t a = 0;
+      while (a < arg.size() && isspace((unsigned char)arg[a])) ++a;
+      size_t b = arg.size();
+      while (b > a && isspace((unsigned char)arg[b - 1])) --b;
+      return arg.substr(a, b - a);
+    }
+    return std::string();
+  };
+  const std::string title = colorBefore("\"OM Lite\"");
+  const std::string sub = colorBefore("\"DON'T PANIC\"");
+  if (title != "kSplashMint" || sub != "kAcc") {
+    printf("FAIL %s text colours: got \"OM Lite\"=%s, \"DON'T PANIC\"=%s; want kSplashMint, kAcc\n",
+           kFile, title.empty() ? "(none)" : title.c_str(),
+           sub.empty() ? "(none)" : sub.c_str());
+    return 1;
+  }
+  return 0;
 }
 
 int main() {
@@ -411,30 +561,41 @@ int main() {
     CHECK(frameDue(0x11u, last));
   }
 
-  // S541 S end rule. The clock is the HOLD's, not the first frame's. First frame at 1000 ms, hold
-  // starts after a deliberately long setup at 6000 ms.
+  // S542 V end rule: the clock is the HOLD's, not the first frame's, and the hold is exactly
+  // kHoldAfterSoundMs = 2000 ms. A tap ends it at once; a trace arrival no longer matters at all.
+  // First frame at 1000 ms, hold starts after a deliberately long setup at 6000 ms.
   {
+    CHECK(kHoldAfterSoundMs == 2000);
     State s;
     reset(s, 5, 1000);
     s.lastArrivalMs = 5000;                     // shots landed all through setup
     const uint32_t hold = 6000;
     CHECK(!mayEnd(s, 6000, hold, false));       // the hold just began
-    CHECK(!mayEnd(s, 7000, hold, false));       // 1000 held: still too early
-    CHECK(!mayEnd(s, 7499, hold, false));       // 1499 held, even with an arrival at 7500
-    s.lastArrivalMs = 7500;                     // a landing AT the 1500 ms mark
-    CHECK(mayEnd(s, 7500, hold, false));        // 1500 held + arrival at the mark
-    CHECK(!mayEnd(s, 7499, hold, false));       // the same arrival cannot end it a ms early
-    s.lastArrivalMs = 7400;                     // a landing BEFORE the mark
-    CHECK(!mayEnd(s, 7600, hold, false));       // 1600 held, but nothing landed after 7500
-    State t;
-    reset(t, 5, 1000);
-    t.lastArrivalMs = 5000;
-    CHECK(!mayEnd(t, 8499, hold, false));       // 2499 held, no arrival after the mark
-    CHECK(mayEnd(t, 8500, hold, false));        // the hard 2500 ms hold cap
-    CHECK(mayEnd(t, 6000, hold, true));         // a tap ends it at once, even at the hold start
-    // The "long setup still animates" arm: the OLD shown-from-first-frame rule ends this at 6000
-    // (shown 5000 >= 3000). The new rule must say no, and only allow an end after the mark.
+    CHECK(!mayEnd(s, 7000, hold, false));       // 1000 held: too early
+    CHECK(!mayEnd(s, 7500, hold, false));       // 1500 held: the old mark is gone
+    CHECK(!mayEnd(s, 7999, hold, false));       // 1999 held: not yet
+    CHECK(mayEnd(s, 8000, hold, false));        // 2000 held: exactly the hold
+    // An arrival at the old 1500 ms mark, before it, or after 2000 ms changes nothing.
+    s.lastArrivalMs = 7500;
+    CHECK(!mayEnd(s, 7500, hold, false));       // arrival at 1500: still no
+    CHECK(!mayEnd(s, 7999, hold, false));       // still no at 1999
+    CHECK(mayEnd(s, 8000, hold, false));        // yes at 2000, arrival or not
+    s.lastArrivalMs = 7400;                     // a landing BEFORE the old mark
+    CHECK(!mayEnd(s, 7600, hold, false));
+    CHECK(!mayEnd(s, 7999, hold, false));
+    CHECK(mayEnd(s, 8000, hold, false));
+    s.lastArrivalMs = 9000;                     // a future arrival must not end it early either
+    CHECK(!mayEnd(s, 7999, hold, false));
+    CHECK(mayEnd(s, 8000, hold, false));
+    CHECK(mayEnd(s, 6000, hold, true));         // a tap ends it at once, even at the hold start
+    CHECK(mayEnd(s, 6500, hold, true));
+    // The "long setup still animates" arm: the OLD shown-from-first-frame rule would end this at
+    // 6000 (shown 5000 >= 3000); the fixed 2000 ms rule must say no until 8000.
     CHECK(!mayEnd(s, 6000, hold, false));
+    // millis() wrap: the hold starts 2000 ms before the wrap and ends exactly across it.
+    const uint32_t holdWrap = 0xFFFFF830u;      // holdStart + 2000 == 0x00000000
+    CHECK(!mayEnd(s, (uint32_t)(holdWrap + 1999u), holdWrap, false));
+    CHECK(mayEnd(s, (uint32_t)(holdWrap + 2000u), holdWrap, false));
   }
 
   // S541 S4: the release wait. A held touch never hands over early; the 1000 ms timeout releases;
@@ -451,7 +612,7 @@ int main() {
 
   // Text layout: the conservative table (widest glyph) and the measured advances both fit; the
   // plate is centred and holds both lines above the version line. The layout itself is unchanged
-  // from round R: only the plate's colour and the subtitle's colour changed.
+  // from round R: only the plate's colour and the two line colours changed (swapped in V).
   {
     const int16_t titleBound = conservativeWidth(kTitleChars, kTitleMaxAdvance);
     const int16_t subBound = conservativeWidth(kSubChars, kSubMaxAdvance);
@@ -513,6 +674,10 @@ int main() {
     };
     for (const char* f : files) g_fail += scanTickLockSafety(f);
   }
+
+  // S542 V: sound wiring and the swapped text colours (source checks).
+  g_fail += scanSplashSoundWiring();
+  g_fail += scanSplashTextColours();
 
   if (g_fail == 0) printf("s541 splash: all checks passed\n");
   return g_fail == 0 ? 0 : 1;

@@ -26,9 +26,9 @@ void begin(uint32_t nowMs);
 // traces, and draws at most one frame when >= 33 ms have passed. Never blocks.
 void tick();
 
-// True when the hold's rule says the picture has had its time: >= kMinAnimMs of HOLD and a trace
-// arrived after that mark, or the kMaxHoldMs cap, or a tap/key. `holdStartMs` is when the shell
-// entered the post-setup hold (never the first frame). The shell then draws the first screen.
+// True when the hold's rule says the picture has had its time: a tap/key, or kHoldAfterSoundMs
+// (2000 ms) since `holdStartMs` (when the shell entered the post-setup hold, never the first
+// frame). The shell then draws the first screen.
 bool done(uint32_t holdStartMs);
 
 // Stop and log the one line: "[boot] splash N frames, worst W us, shown T ms, held H ms".

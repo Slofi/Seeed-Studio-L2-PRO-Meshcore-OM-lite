@@ -128,7 +128,7 @@ constexpr uint16_t kSplashPlate = rgb565(0x070c18);  // text plate, darker navy
 constexpr uint16_t kSplashStar  = rgb565(0xffffff);  // star white, dimmed per twinkle
 constexpr uint16_t kSplashTrail = rgb565(0x22d3ee);  // shooting-star head/trail cyan
 constexpr uint16_t kSplashRing  = rgb565(0xf59e0b);  // arrival ring, warm amber
-constexpr uint16_t kSplashMint  = rgb565(0x6ee7b7);  // "DON'T PANIC", Guide mint green
+constexpr uint16_t kSplashMint  = rgb565(0x6ee7b7);  // "OM Lite", Guide mint green (S542 V swap)
 
 // --------------------------------------------------------------------------------------------- sizes
 // The L2 Pro is 320x240, touch. The mock is the spec; the ticket fixed the two bars at 26 and 25.

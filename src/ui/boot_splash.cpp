@@ -9,7 +9,7 @@
 //   * up to two shooting stars: a white-cyan head with an ~80 px tail of 8 fading, thickening
 //     segments (~120 px/s), from one node to another; when one lands, the node gives a warm-amber
 //     ring pulse (3 -> 16 px, 600 ms),
-//   * a darker navy text plate with "OM Lite" (font18, gold), "DON'T PANIC" (font12, mint green)
+//   * a darker navy text plate with "OM Lite" (font18, mint green), "DON'T PANIC" (font12, gold)
 //     and the build version dim grey-blue at the bottom. The plate is drawn first and the stars
 //     inside it are redrawn at ~35 % brightness, so they read as dimmed, not hidden.
 //
@@ -64,11 +64,11 @@ void drawText(lgfx::LovyanGFX* d, const TextLayout& layout) {
 
   d->setTextDatum(lgfx::textdatum_t::top_center);
   d->setFont(&om::font18);
-  d->setTextColor(kAcc);
+  d->setTextColor(kSplashMint);
   d->drawString("OM Lite", layout.titleX, layout.titleY);
 
   d->setFont(&om::font12);
-  d->setTextColor(kSplashMint);
+  d->setTextColor(kAcc);
   d->drawString("DON'T PANIC", layout.subX, layout.subY);
 
   char version[40];

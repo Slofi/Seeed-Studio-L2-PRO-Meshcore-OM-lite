@@ -76,13 +76,20 @@ struct NodeMenuContext {
 int nodeMenuRows(const NodeMenuContext& c, NodeMenuRow* out, int max);
 
 // The sheet's geometry: as tall as its contents, anchored to the bottom, rounded at the top. The
-// header is two lines (name, then type, last heard and path); rows are kNodeSheetRowH.
+// header is two lines (name, then type, last heard and path); rows are nodeSheetRowHeight(rowCount)
+// (30 px for <= 6 rows, the dense-sheet 21 px value for 7-8).
 struct NodeSheetLayout {
   Rect panel;
   Rect head;
   Rect rows[kMaxNodeMenuRows];
   int rowCount = 0;
 };
+
+// S542 X3 (R11): rows are kTapMin (30) whenever the menu has six rows or fewer; 7-8 rows keep the
+// 21 px dense-sheet value (30 px would be 256/286 px > the 240 px glass).
+constexpr int16_t nodeSheetRowHeight(int rowCount) {
+  return rowCount <= 6 ? kTapMin : kNodeSheetRowH;
+}
 
 NodeSheetLayout nodeSheetLayout(const Layout& L, int rowCount);
 // The row under (px, py), or -1 (the header and the pads answer -1, which closes the sheet).

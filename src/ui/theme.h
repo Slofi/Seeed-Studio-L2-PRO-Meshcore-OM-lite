@@ -59,6 +59,10 @@ constexpr uint16_t kGreen     = rgb565(0x39d98a);  // repeater dot, online / goo
 constexpr uint16_t kWarn      = rgb565(0xffb020);  // room dot, warning
 constexpr uint16_t kBad       = rgb565(0xff5c5c);  // unread badge, error
 
+// S542 X3 (R7): a red danger control keeps its red identity under the finger. The same 22 % mix,
+// with kBad as the tint instead of the accent gold (confirm keys, danger rows, danger small keys).
+constexpr uint16_t kPressedDangerTint = kBad;
+
 // Components the later screens already need (chat, map, RPTR) so a second palette cannot appear.
 // Values follow the mock: a code field / draft sits on --bg, the reply bar and tag stay blue (they
 // mark a quote, not a selection), the map canvas is .mapwrap and its side rail .map-side.
@@ -153,6 +157,23 @@ constexpr int16_t kRowH       = 36;
 // keeps its drawn size and gets an invisible margin (tapRectAround() in layout.h), never a second
 // drawing. 30 px is the ticket's minimum for a finger-sized target.
 constexpr int16_t kTapMin     = 30;
+
+// S542 X3 (R11): the ONE place the tap-target exceptions are documented. Everything else is at
+// least kTapMin in both axes, and the tap rectangle is also the pressed rectangle. These are the
+// only controls still under 30 in an axis, each because the glass or a dense grid physically stops
+// it:
+//   * status gear and radio-fault mark: 30 x 22 (the status bar itself is 22 px; layout.h gearTap()
+//     / radioFaultTap() grow the 13/11 px marks to the bar's full width and height only);
+//   * map hidden tab slivers: 6 px wide while the bars are hidden (map_chrome.h; a 30 px target
+//     would cover the ghost + / - zoom zones and make hidden zooming dead);
+//   * message sheet action rows: 24 px (7 rows at 30 is 256 px > the 240 px glass; the 7th row is
+//     the maximum of a channel message; the path window shares kSheetRowH);
+//   * Nodes long-press sheet rows above six: 21 px (node_menu.cpp uses 30 px rows whenever the menu
+//     has <= 6 rows; 7/8 rows at 30 would be 256/286 px > 240);
+//   * dense-grid exception (emoji and on-screen keyboard): emoji grid cells 22 px, Recent/rail cells
+//     15 px and the keyboard key height 26 px stay their drawn size (30 px cells would overlap their
+//     neighbours in the fixed strip/grid; the keys already reach the screen edges and the floor
+//     wherever there is free space).
 
 // S542 X1: the one Settings on/off switch look, for every Toggle row on every Settings page: a
 // small pill at the right of the row. ON is a green pill with dark ON; OFF is a dim neutral pill
@@ -333,8 +354,9 @@ constexpr int16_t kSelRowH      = kRowH;  // mock list rows: min 30 px
 constexpr int16_t kSelSectionH  = 15;  // "Channels" / "Direct messages"
 constexpr int16_t kSelEmptyH    = 22;  // "No direct messages yet"
 // S541 (Filip): the pinned Manage channels footer was a full finger row and took space from the
-// channel list; it is a slim 26 px footer now, in the smaller meta face. The est517 size test keeps
-// an explicit exception for THIS one footer row and never lowers kTapMin.
+// channel list; it is a slim 26 px footer now, in the smaller meta face. S542 X3 (R11): the DRAWN
+// height stays 26 (no visual change); the hit/pressed rectangle (selManageTap in chat_layout.h and
+// settings_layout.h) is tapRectAround()'s kTapMin, extending into the free list edge above it.
 constexpr int16_t kSelManageH   = 26;  // the last row: Manage channels >
 constexpr int16_t kSelDot       = 5;   // the open chat's gold dot in the list
 constexpr int16_t kSelDotGap    = 6;   // dot -> name
@@ -450,9 +472,9 @@ constexpr int16_t kAccentBubbleGap = 2;
 // the sheet height and the message band above it do not move. A group cell is the ticket's 22 px; the
 // Recent strip uses 15 px cells so all 16 fit in one row, with a 13 px glyph centred in each. EST-406:
 // the page has no Send of its own any more, the composer's send button above it is the one door.
-// EST-S517-size: these dense cells keep their size on purpose: a 30 px cell would overlap its
-// neighbours in a 16-column strip and a grid that must fit the same band. The keys themselves grew
-// (kOskKeyH), and that is the sheet's finger budget.
+// EST-S517-size / S542 X3: these dense cells keep their size on purpose; see the one dense-grid
+// exception note beside kTapMin. The keys themselves are kOskKeyH and already reach the screen
+// edges / floor wherever there is free space.
 constexpr int16_t kEmojiCell      = 22;
 constexpr int16_t kEmojiRecentCell = 15;
 constexpr int16_t kEmojiRailW     = 40;
@@ -467,15 +489,16 @@ constexpr int16_t kEmojiAbcH      = 17;
 // EST-S517-size: the ticket asked for 30 px rows here. Seven rows at 30 would be 256 px in a 240 px
 // screen (2*6 + 34 + 7*30), so the sheet would run off the top with its first rows cut. The largest
 // value that keeps the WHOLE panel above the status bar is 24: 12 + 34 + 7*24 = 214, top edge at
-// 26. That is what this constant is, and it is the one number to change if the sheet's header or
-// padding ever shrink.
+// 26. S542 X3 kept 24 for the dense-sheet exception documented beside kTapMin.
 constexpr int16_t kSheetPadX    = 10;
 constexpr int16_t kSheetPadY    = 6;
 constexpr int16_t kSheetHeadH   = 34;
 constexpr int16_t kSheetRowH    = 24;
 // The Nodes long-press sheet has at most eight rows (a client and a repeater both top out there).
 // EST-S517-size: 30 px rows would be 286 px, impossible. The largest value that keeps the whole
-// panel above the status bar is 21: 12 + 34 + 8*21 = 214, top edge at 26.
+// panel above the status bar is 21: 12 + 34 + 8*21 = 214, top edge at 26. S542 X3: nodeSheetLayout()
+// uses 30 px rows when the menu has six rows or fewer (<= 6*30 + 46 = 226 px), and this 21 px
+// dense-sheet value only for 7-8 rows.
 constexpr int16_t kNodeSheetRowH = 21;
 // EST-400: the value column of a Nodes sheet row ("SNR 3.2", "on"). The label ellipsises before
 // this much room, and the value is right-aligned a sheet pad in from the row's own edge.

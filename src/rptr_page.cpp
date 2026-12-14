@@ -1087,7 +1087,5 @@ int advertNowWaitSec(uint32_t lastMs, bool lastValid, uint32_t nowMs) {
   return (int)((kAdvertNowGuardMs - elapsed + 999u) / 1000u);
 }
 
-bool tappable(Act act) { return act != Act::None; }
-
 }  // namespace rptr
 }  // namespace om

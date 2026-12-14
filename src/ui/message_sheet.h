@@ -61,6 +61,12 @@ struct SheetContext {
 // is, then where it came from. Returns the count (0..kMaxSheetRows).
 int messageSheetRows(const SheetContext& c, SheetRow* out, int max);
 
+// S542 X3 (R5): only a row that ACTS is a hit target / gets the pressed look. "Heard repeats" is a
+// fact the row already displays; a tap on it only closes the sheet like the header, never an action.
+constexpr bool sheetRowTappable(SheetAction action) {
+  return action != SheetAction::None && action != SheetAction::HeardRepeats;
+}
+
 // The sheet's geometry: full width, rounded top corners, anchored to the screen's bottom edge, as
 // tall as its contents. The header is two lines; each row is kSheetRowH and its bottom edge is the
 // 1 px row line.
@@ -74,8 +80,13 @@ struct MessageSheetLayout {
 MessageSheetLayout messageSheetLayout(const Layout& L, int rowCount);
 
 // The row under (px, py), or -1 (the header, the pads and anything outside the panel answer -1, so
-// the shell closes the sheet).
+// the shell closes the sheet). This is the row GEOMETRY; for the tap/pressed target use
+// messageSheetActionRowAt() so an informational row is never an action.
 int messageSheetRowAt(const MessageSheetLayout& g, int px, int py);
+// S542 X3 (R5): the acting row under (px, py), or -1 when the point is on the header/pads or on an
+// informational row (because sheetRowTappable() is false).
+int messageSheetActionRowAt(const MessageSheetLayout& g, const SheetRow* rows, int rowCount, int px,
+                            int py);
 
 // "OM-RPTR > 3fa2": one entry per hash in the packet's path, in the order the packet picked them up.
 // `resolve` returns the matching repeater's name or ""; an unmatched hash stays hex, `hashSize`

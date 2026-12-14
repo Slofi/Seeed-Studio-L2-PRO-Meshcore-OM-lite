@@ -48,6 +48,9 @@ sound_synth = read('src/sound_synth.cpp')
 # --- 1. one theme constant, one arithmetic ------------------------------------------------------
 check(theme.count('constexpr uint8_t kPressedAlpha') == 1, 'theme.h holds exactly one kPressedAlpha')
 check(theme.count('constexpr uint16_t kPressedTint') == 1, 'theme.h holds exactly one kPressedTint')
+check(theme.count('constexpr uint16_t kPressedDangerTint = kBad') == 1,
+      'theme.h holds exactly one kPressedDangerTint (= kBad)')
+check('kPressedDangerTint' in press_h, 'ui/press.h carries the danger flag on a PressTarget')
 check('pressBlend' in press_h, 'ui/press.h owns the blend arithmetic')
 
 # No screen may grow its own pressed plate: only theme.h, press.h, the overlay and board.cpp's frame
@@ -96,8 +99,10 @@ check('om::omFrameSetOverlay(&drawFrameOverlays);' in main_cpp,
 check(main_cpp.index('om::ui::drawPressOverlay(d, nowMs);')
       < main_cpp.index('om::ui::drawToastOverlay(d, nowMs);'),
       'the pressed look is drawn before the toast (the toast stays on top)')
-check('omFrameBlendRect(t.rect.x, t.rect.y, t.rect.w, t.rect.h, kPressedTint, kPressedAlpha);'
-      in press_cpp, 'the overlay tints exactly the target rect with the one theme look')
+check('const uint16_t tint = t.danger ? kPressedDangerTint : kPressedTint;' in press_cpp,
+      'the overlay picks the one gold look or the danger red tint')
+check('omFrameBlendRect(t.rect.x, t.rect.y, t.rect.w, t.rect.h, tint, kPressedAlpha);'
+      in press_cpp, 'the overlay tints exactly the target rect with the chosen theme look')
 
 # --- 4. the key preview ------------------------------------------------------------------------
 check(widgets.count('void drawPreviewBubble(') == 1, 'one drawPreviewBubble')

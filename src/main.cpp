@@ -4271,7 +4271,9 @@ static bool pressTargetAt(int x, int y, om::ui::PressTarget* out) {
   // Cancel with no pressed look at all.
   if (g_ask.open) {
     const om::ui::ConfirmSheetLayout m = om::ui::confirmSheetLayoutFor(L.width, L.height);
-    *out = om::ui::pressTargetForConfirmSheet(m, x, y);
+    // S542 X3 (R7): a destructive answer's Confirm key gets the red pressed tint.
+    *out = om::ui::pressTargetForConfirmSheet(
+        m, x, y, om::ui::confirmIsDangerous(g_ask.kind, g_ask.on));
     return out->valid();
   }
 
@@ -4295,7 +4297,7 @@ static bool pressTargetAt(int x, int y, om::ui::PressTarget* out) {
       const om::ui::SettingsLayout sl = om::ui::settingsLayoutFor(
           L.width, L.height, v.subPage, true, v.titleAction[0] != 0);
       *out = om::ui::pressTargetForSelectorRow(sl.selList, v.sel.channelCount, v.sel.dmCount,
-                                               v.sel.scroll, sl.selManage, x, y);
+                                               v.sel.scroll, sl.selManageTap, x, y);
       return out->valid();
     }
     // A text editor's sheet owns the page.
@@ -4308,7 +4310,8 @@ static bool pressTargetAt(int x, int y, om::ui::PressTarget* out) {
     }
     const om::ui::SettingsLayout sl =
         om::ui::settingsLayoutFor(L.width, L.height, v.subPage, false, v.titleAction[0] != 0);
-    *out = om::ui::pressTargetForSettings(sl, v.rows, v.rowCount, v.scroll, x, y);
+    // S542 X3 (R5): a dim title action is not a target either.
+    *out = om::ui::pressTargetForSettings(sl, v.rows, v.rowCount, v.scroll, x, y, v.titleActionOn);
     return out->valid();
   }
 

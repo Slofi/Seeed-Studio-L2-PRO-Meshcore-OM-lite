@@ -473,7 +473,8 @@ static void testShellWiring() {
   CHECK(contains(tap, "confirmAnswer("));
   const std::string press = block(mainSrc, "static bool pressTargetAt(", "if (g_settings) {");
   CHECK(contains(press, "if (g_ask.open) {"));
-  CHECK(contains(press, "pressTargetForConfirmSheet(m, x, y)"));
+  CHECK(contains(press, "pressTargetForConfirmSheet("));
+  CHECK(contains(press, "confirmIsDangerous(g_ask.kind, g_ask.on)"));
 
   // The press edge cancels an outside press on the PRESS and spends the whole gesture.
   const size_t pe = mainSrc.find("confirmCancelOnPress(m, x, y)");

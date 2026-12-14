@@ -717,7 +717,9 @@ ChatHitResult chatScreenHit(const ChatView& v, int x, int y) {
       r.hit = ChatHit::PathClose;
       return r;
     }
-    if (pw.footer.contains(x, y)) {
+    // S542 X3 (R5/R11): only the active footer acts, on its kTapMin footerTap rect. Hop rows and
+    // the header are inert (PathHop, no action) and a disabled footer is PathHop too.
+    if (pw.footerTap.contains(x, y)) {
       r.hit = pathWindowFooterEnabled(*v.pathWin) ? ChatHit::PathShowMap : ChatHit::PathHop;
       return r;
     }
@@ -735,7 +737,9 @@ ChatHitResult chatScreenHit(const ChatView& v, int x, int y) {
     SheetRow rows[kMaxSheetRows];
     const int n = buildSheetRows(v, path, rows);
     const MessageSheetLayout m = messageSheetLayout(l2(), n);
-    const int row = messageSheetRowAt(m, x, y);
+    // S542 X3 (R5): an informational row ("Heard repeats") is not an action row; a tap on it only
+    // closes the sheet like the header does.
+    const int row = messageSheetActionRowAt(m, rows, n, x, y);
     if (row >= 0) {
       r.hit = ChatHit::SheetRow;
       r.sheet = rows[row].action;
@@ -769,8 +773,9 @@ ChatHitResult chatScreenHit(const ChatView& v, int x, int y) {
   // settings, a tap on the header or anywhere else closes it. EST-350: the hit test is the ONE in
   // ui/chat_selector.h, the same call Settings > Chat makes with its own rectangles.
   if (v.selector) {
+    // S542 X3 (R11): the Manage footer's hit rect is selManageTap (kTapMin), clipped off the list.
     const SelectorPress h =
-        selectorPress(selectorModelOf(v), g.selPanel, g.selList, g.selManage, x, y);
+        selectorPress(selectorModelOf(v), g.selPanel, g.selList, g.selManageTap, x, y);
     if (h.kind == SelectorHitKind::Manage) {
       r.hit = ChatHit::SelManage;
       return r;
@@ -855,7 +860,8 @@ ChatHitResult chatScreenHit(const ChatView& v, int x, int y) {
     r.hit = ChatHit::Advert;
     return r;
   }
-  if (g.head.contains(x, y)) {
+  // S542 X3 (R7): the header's own hit rect excludes the ADVERT key (which was tested first).
+  if (chatHeadHitRect(g).contains(x, y)) {
     r.hit = ChatHit::Head;
     return r;
   }
@@ -899,23 +905,18 @@ PressTarget chatPressTarget(const ChatView& v, int x, int y) {
   const ChatHitResult h = chatScreenHit(v, x, y);
   const ChatLayout g = chatLayoutFor(l2(), v.osk, v.replySeq != 0, v.nums, v.selector);
   switch (h.hit) {
-    // S541 round B: the path window's one action and its hop rows. The pressed plate is exactly the
-    // rectangle the release-time hit test answered (the visible slice of a scrolled row).
+    // S541 round B / S542 X3 (R5/R11): the path window's ONLY target is its active floor command,
+    // on the expanded footerTap rect (tap rect == pressed rect). Hop rows and the header are inert
+    // and get no pressed look; a disabled footer answers none either.
     case ChatHit::PathShowMap: {
       if (v.pathWin == nullptr) return t;
       const PathWindowLayout pw = pathWindowLayout(l2(), v.pathWin->hopCount);
-      t.kind = PressKind::Row;
-      t.rect = pw.footer;
-      return t;
+      return pressTargetForPathWindow(pw, true, x, y);
     }
     case ChatHit::PathHop: {
-      if (v.pathWin == nullptr || h.index < 0) return t;
+      if (v.pathWin == nullptr) return t;
       const PathWindowLayout pw = pathWindowLayout(l2(), v.pathWin->hopCount);
-      const Rect row = pathWindowRowVisible(pw, v.pathWinScroll, h.index);
-      if (row.empty()) return t;
-      t.kind = PressKind::Row;
-      t.rect = row;
-      return t;
+      return pressTargetForPathWindow(pw, false, x, y);
     }
     case ChatHit::Key:
       // keyHit is the tap target (the outer keys reach the screen edges); the bubble is centred on
@@ -979,15 +980,15 @@ PressTarget chatPressTarget(const ChatView& v, int x, int y) {
       return t;
     case ChatHit::SelRow:
       return pressTargetForSelectorRow(g.selList, v.channelCount, v.dmCount, v.selScroll,
-                                       g.selManage, x, y);
+                                       g.selManageTap, x, y);
     case ChatHit::SelManage:
       t.kind = PressKind::Row;
-      t.rect = g.selManage;
+      t.rect = g.selManageTap;
       return t;
 
     case ChatHit::Head:
       t.kind = PressKind::Button;
-      t.rect = g.head;
+      t.rect = chatHeadHitRect(g);   // header WITHOUT the ADVERT key (R7 / I34)
       return t;
     case ChatHit::Field:
       t.kind = PressKind::Row;
@@ -1000,11 +1001,8 @@ PressTarget chatPressTarget(const ChatView& v, int x, int y) {
       SheetRow rows[kMaxSheetRows];
       const int n = buildSheetRows(v, path, rows);
       const MessageSheetLayout m = messageSheetLayout(l2(), n);
-      const int row = messageSheetRowAt(m, x, y);
-      if (row < 0) return t;
-      t.kind = PressKind::Row;
-      t.rect = m.rows[row];
-      return t;
+      // S542 X3 (R5): only acting rows are targets (Heard repeats returns invalid).
+      return pressTargetForMessageSheetRow(m, rows, n, x, y);
     }
 
     case ChatHit::Msg:

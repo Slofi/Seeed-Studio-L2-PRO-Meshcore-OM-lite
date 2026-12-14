@@ -448,18 +448,28 @@ bool settingsBackHit(const SettingsView& v, int x, int y) {
 }
 
 // EST-363: the title row's commit action. Back is on the left of the same row and the action on the
-// right, so the two rectangles are disjoint and one tap can only be one of them.
+// right, so the two rectangles are disjoint and one tap can only be one of them. S542 X3 (R5): when
+// the action is dim (titleActionOn false) it is no hit rectangle at all, so nothing is pressed.
 bool settingsTitleActionHit(const SettingsView& v, int x, int y) {
-  if (v.titleAction[0] == 0) return false;
+  if (v.titleAction[0] == 0 || !v.titleActionOn) return false;
   const SettingsLayout L = settingsLayoutFor((int16_t)l2().width, (int16_t)l2().height, v.subPage,
                                              false, true);
   return settingsTitleActionHitIn(L, x, y);
 }
 
+// S542 X3 (R5): only an ACTING row answers the tap. Value / Note / Section / Warn rows and a
+// Stepper's middle plate return -1 (no hit rectangle); a Stepper's -/+ keys return the row so
+// settingsStepperHit() can name the direction.
 int settingsRowHit(const SettingsView& v, int x, int y) {
   if (v.editor != SettingsEditor::None || v.rows == nullptr || v.rowCount <= 0) return -1;
   const SettingsLayout L = settingsLayoutFor((int16_t)l2().width, (int16_t)l2().height, v.subPage);
-  return settingsRowAtIn(L, v.rows, v.rowCount, x, y, v.scroll);
+  const int i = settingsRowAtIn(L, v.rows, v.rowCount, x, y, v.scroll);
+  if (i < 0) return -1;
+  if (v.rows[i].kind == SetRowKind::Stepper) {
+    const Rect full = settingsRowRect(L, v.rows, v.rowCount, i, v.scroll);
+    return settingsStepperPart(full, x, y) != 0 ? i : -1;
+  }
+  return settingsRowTappable(v.rows[i].kind) ? i : -1;
 }
 
 int settingsStepperHit(const SettingsView& v, int x, int y) {
@@ -484,7 +494,8 @@ SelectorPress settingsSelectorPress(const SettingsView& v, int x, int y) {
   if (!v.selector) return none;
   const SettingsLayout L = settingsLayoutFor((int16_t)l2().width, (int16_t)l2().height, v.subPage,
                                              v.selector, v.titleAction[0] != 0);
-  return selectorPress(v.sel, L.selPanel, L.selList, L.selManage, x, y);
+  // S542 X3 (R11): the Manage footer's hit rect is its expanded selManageTap (kTapMin).
+  return selectorPress(v.sel, L.selPanel, L.selList, L.selManageTap, x, y);
 }
 
 // EST-392: the Position choice's rectangles, from the page the drawing used (same body, same row

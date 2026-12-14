@@ -304,11 +304,12 @@ static void buildSettingsRows() {
 static void testSettings() {
   buildSettingsRows();
   const SettingsLayout L = settingsLayoutFor(kScreenW, kScreenH, false, false, true);
-  // Every visible row's own rectangle.
+  // Every visible ACTING row's own rectangle. S542 X3 (R5): the stepper's middle plate is inert, so
+  // only the non-stepper rows are checked here; its -/+ keys are checked below.
   for (int i = 0; i < 8; ++i) {
+    if (g_rows[i].kind == SetRowKind::Stepper) continue;
     const Rect vis = settingsRowVisible(L, g_rows, 8, i, 0);
     if (vis.empty()) continue;
-    // A row's LABEL side: the stepper's value between its two keys is deliberately not a target.
     const int x = vis.x + 10;
     const int y = vis.y + vis.h / 2;
     const PressTarget t = pressTargetForSettings(L, g_rows, 8, 0, x, y);
@@ -333,8 +334,9 @@ static void testSettings() {
   check(!minusTap.overlaps(plusTap), "settings: the two step targets never overlap");
   const Rect value = settingsStepValueRect(full);
   const PressTarget pv = pressTargetForSettings(L, g_rows, 8, 0, value.x + 4, value.y + 4);
-  check(pv.valid() && pv.kind == PressKind::Row && sameRect(pv.rect, stepRow),
-        "settings: the stepper's value and label are the row, the keys are the keys");
+  check(!pv.valid(), "settings: the stepper's middle plate is inert (R5)");
+  const PressTarget pl = pressTargetForSettings(L, g_rows, 8, 0, stepRow.x + 4, stepRow.y + 4);
+  check(!pl.valid(), "settings: the stepper's label is inert (R5)");
   check(stepRow.contains(minus.x + 2, minus.y + 2), "settings: the stepper keys are inside the row");
 
   // The tab row, Back and the title action.
@@ -415,8 +417,8 @@ static void testMap() {
                   tapRect.contains(tabs[i].rect.right() - 1, tabs[i].rect.bottom() - 1),
               "map: the target contains the drawn tab");
       } else {
-        // Hidden, a tab's pixels are the hide/show sliver: the chip brings the bars back.
-        check(sameRect(t.rect, c.chipTap), "map: hidden, the sliver is the chip's target");
+        // S542 X3 (R7): hidden, the pressed rect is the 6 px sliver itself, never the top-right chip.
+        check(sameRect(t.rect, tabs[i].rect), "map: hidden, the sliver's pressed rect is the sliver");
       }
     }
     int x = 0, y = 0;
@@ -493,6 +495,7 @@ static void testRptr() {
   screen.count = 1;
   snprintf(screen.rows[0].label, sizeof(screen.rows[0].label), "name");
   snprintf(screen.rows[0].key, sizeof(screen.rows[0].key), "x");
+  screen.rows[0].act = rptr::Act::Open;   // S542 X3: a row that acts (Act::None is inert)
   screen.rows[0].arrow = true;
   const RptrRowRects rr = rptrPageRowRects(a, screen.rows[0], 0, 0);
   const PressTarget rb = pressTargetForRptrPage(a, screen, 0, rr.body.x + 4, rr.body.y + 4);

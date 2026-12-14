@@ -83,9 +83,18 @@ MapChrome mapChromeFor(const Layout& L, bool selected, bool tabsHidden, bool pat
   c.zoomOutShown = Rect{shownX, c.zoomOut.y, kMapTabW, tabH};
   c.zoomInShown = Rect{shownX, c.zoomIn.y, kMapTabW, tabH};
   // EST-S517-size: the ghost + / - tap zones (hidden state) are kTapMin wide too, at the same
-  // centres. The 6 px sliver is checked FIRST in mapHitAt, so it still wins its own pixels.
-  c.zoomInShownTap = tapRectAround(c.zoomInShown, Rect{0, c.zoomInShown.y, w, tabH});
-  c.zoomOutShownTap = tapRectAround(c.zoomOutShown, Rect{0, c.zoomOutShown.y, w, tabH});
+  // centres. S542 X3 (R11): the zone's right edge stops at the hidden sliver's left edge
+  // (w - kMapTabSliverW), so the expanded zoom rect and the sliver's own 6 px TabsToggle rect tile
+  // without overlapping; the hit test still checks the sliver first.
+  const Rect ghostBounds{0, 0, (int16_t)(w - kMapTabSliverW), (int16_t)L.height};
+  Rect inBounds = ghostBounds;
+  inBounds.y = c.zoomInShown.y;
+  inBounds.h = tabH;
+  Rect outBounds = ghostBounds;
+  outBounds.y = c.zoomOutShown.y;
+  outBounds.h = tabH;
+  c.zoomInShownTap = tapRectAround(c.zoomInShown, inBounds);
+  c.zoomOutShownTap = tapRectAround(c.zoomOutShown, outBounds);
 
   // EST-374: the tucked bottom bar's strip: the bar's own top rows, on the screen's floor.
   c.barStrip = Rect{0, (int16_t)(L.height - kMapBarStripH), w, kMapBarStripH};

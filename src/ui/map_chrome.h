@@ -34,7 +34,9 @@ static_assert(kMapCalloutLine2Cy + 6 <= kMapCalloutH,
 static_assert(kMapCalloutLine1Cy + 8 <= kMapCalloutLine2Cy,
               "the two callout lines must not overlap");
 constexpr int16_t kMapMarkerR = 4;
-constexpr int16_t kMapMarkerHitR = 11;
+// S542 X3 (R11): the DRAWN dot stays kMapMarkerR (4 px radius); the finger's hit radius is 15 px,
+// a 30 px diameter (= kTapMin) circle, and pressTargetForMap() paints its 30 x 30 bounding box.
+constexpr int16_t kMapMarkerHitR = 15;
 
 // EST-372 (Filip ~00:00): the right-hand keys are tabs out of the screen edge. They run to x == the
 // screen width (no margin, no right border; the drawing rounds the left corners only).

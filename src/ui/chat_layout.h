@@ -152,13 +152,23 @@ struct ChatLayout {
   bool selector = false;   // the chat dropdown is open
   Rect selPanel;           // the dropdown: the message band, header bottom to compose top
   Rect selList;            // the scrolling part (section labels and chat rows)
-  Rect selManage;          // the pinned last row: "Manage channels"
+  Rect selManage;          // the pinned last row: "Manage channels" (DRAWN 26 px)
+  Rect selManageTap;       // S542 X3 (R11): its kTapMin hit/pressed rect (4 px up into selList)
   // EST-382: the ADVERT key and its Flood / Local dropdown. The rectangles are always laid out; the
   // menu is drawn and hit only while ChatView::advertMenu is true.
   Rect advert;             // the key in the freed right of the header (kTapMin tall since S517)
   Rect advertMenu;         // the small panel under the key
   Rect advertOpt[2];       // Flood, Local
 };
+
+// S542 X3 (R7): the chat header's tap/pressed rectangle is the header WITHOUT the ADVERT key
+// (chatScreenHit tests ADVERT first, so the two tiles partition the row). The pressed look now
+// covers exactly this rect instead of the whole header including the key (I34).
+inline Rect chatHeadHitRect(const ChatLayout& g) {
+  if (g.advert.empty()) return g.head;
+  const int16_t right = g.advert.x < g.head.right() ? g.advert.x : g.head.right();
+  return Rect{g.head.x, g.head.y, (int16_t)(right - g.head.x), g.head.h};
+}
 
 // EST-406: does the draft send? False for a null, empty or whitespace-only draft, which is the send
 // button's dim, no-action state. Plain C++ so test/host proves the rule the drawing and the shell use.

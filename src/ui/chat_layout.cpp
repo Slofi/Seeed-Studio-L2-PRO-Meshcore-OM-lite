@@ -334,6 +334,9 @@ ChatLayout chatLayoutFor(const Layout& L, bool osk, bool replying, bool nums, bo
     g.selPanel = g.msgs;
     g.selManage = Rect{g.selPanel.x, (int16_t)(g.selPanel.bottom() - kSelManageH), g.selPanel.w,
                        kSelManageH};
+    // S542 X3 (R11): the footer is drawn 26 px; its hit/pressed rect is kTapMin (30), growing up
+    // into the list's bottom edge only (selListHitRect clips the list hit area to avoid overlap).
+    g.selManageTap = tapRectAround(g.selManage, g.selPanel);
     g.selList = Rect{g.selPanel.x, g.selPanel.y, g.selPanel.w,
                      (int16_t)(g.selManage.y - g.selPanel.y)};
   }

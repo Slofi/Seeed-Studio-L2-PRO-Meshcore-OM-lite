@@ -376,7 +376,9 @@ const char* advertNowCommand(uint8_t index);    // "advert.zerohop" / "advert"
 int advertNowWaitSec(uint32_t lastMs, bool lastValid, uint32_t nowMs);
 
 // True when `act` is something a finger can press. Log lines, facts and the status cells are not.
-bool tappable(Act act);
+// S542 X3: inline constexpr so the pure layout (ui/rptr_layout.cpp) and the host tests that link
+// only the layout share the one rule without needing rptr_page.cpp's model tables.
+constexpr bool tappable(Act act) { return act != Act::None; }
 
 }  // namespace rptr
 }  // namespace om

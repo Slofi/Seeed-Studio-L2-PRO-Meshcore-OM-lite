@@ -175,6 +175,7 @@ static void testRptrPageScrolled() {
   rptr::ScreenOut screen{};
   screen.count = 1;
   snprintf(screen.rows[0].label, sizeof(screen.rows[0].label), "row");
+  screen.rows[0].act = rptr::Act::Open;   // S542 X3: a row that acts (Act::None is inert)
   const int rowScroll = a.rowsY - a.body.y + 10;   // push row 0 up by 10 px inside the viewport
   const RptrRowRects rr = rptrPageRowRects(a, screen.rows[0], 0, rowScroll);
   const Rect rvis = rr.body.intersect(a.body);
@@ -225,6 +226,7 @@ static void testOtherScrolledLists() {
   const SettingsLayout sl = settingsLayoutFor(L.width, L.height, true, false, false);
   for (int scroll = 0; scroll <= 60; scroll += 11) {
     for (int i = 0; i < 6; ++i) {
+      if (rows[i].kind == SetRowKind::Stepper) continue;   // S542 X3: the middle plate is inert
       const Rect vis = settingsRowVisible(sl, rows, 6, i, scroll);
       if (vis.empty()) continue;
       const int x = vis.x + 8;

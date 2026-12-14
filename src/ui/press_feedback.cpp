@@ -30,8 +30,10 @@ void drawPressOverlay(lgfx::LovyanGFX* d, uint32_t nowMs) {
   if (!t.valid()) return;
 
   // 1. The pressed look itself: the one theme tint over EXACTLY the hit rectangle. omFrameBlendRect
-  //    clamps to the frame, so an edge element (a tab key, the bottom keyboard row) is safe.
-  omFrameBlendRect(t.rect.x, t.rect.y, t.rect.w, t.rect.h, kPressedTint, kPressedAlpha);
+  //    clamps to the frame, so an edge element (a tab key, the bottom keyboard row) is safe. S542 X3
+  //    (R7): a danger target uses kPressedDangerTint (= kBad) so a red control does not light gold.
+  const uint16_t tint = t.danger ? kPressedDangerTint : kPressedTint;
+  omFrameBlendRect(t.rect.x, t.rect.y, t.rect.w, t.rect.h, tint, kPressedAlpha);
 
   // 2. The key preview: only a key that types a character. Same bubble drawing as the long-press
   //    accent (drawPreviewBubble), placed by pressBubbleRect(): centred on the DRAWN key, above it,

@@ -633,7 +633,9 @@ ui::PressTarget pressTarget(int x, int y) {
         g, om::ui::KeyboardField::NodeSearch, g_nodeSearchNums, g_nodeSearchShift, x, y);
     if (k.pressed && k.row >= 0 && k.col >= 0) {
       t.kind = om::ui::PressKind::Button;
-      t.rect = g.keys[k.row][k.col];
+      // S542 X3 (R7): the tap uses keyHit (editorKeyAt -> keyAt), so the pressed rect is keyHit too,
+      // not the smaller drawn key.
+      t.rect = g.keyHit[k.row][k.col];
     } else if (!g.clearBtn.empty() && g.clearBtn.contains(x, y)) {
       t.kind = om::ui::PressKind::Button;
       t.rect = g.clearBtn;
@@ -648,15 +650,18 @@ ui::PressTarget pressTarget(int x, int y) {
     if (row >= 0) {
       t.kind = om::ui::PressKind::Row;
       t.rect = om::ui::nodeSheetRowRect(sheet, row);
+      // S542 X3 (R7): Remove contact is the danger row; its pressed look is the red tint.
+      t.danger = sheet.menu != nullptr && row < sheet.menuCount && sheet.menu[row].danger;
     }
-    // The sheet's header or a gap: it only closes (consumed), so nothing is pressed.
+    // The sheet's header or a gap, and every trace row (nodeSheetRowAt returns -1): consumed, no
+    // pressed look (R5).
     return t;
   }
-  // The header row is one button (the magnifier, or the X while searching): its slot is the pressed
-  // rectangle, because that is what the eye reads as the control.
+  // The header row is one button (the magnifier, or the X while searching): the WHOLE row is what
+  // acts, so the pressed rectangle is the whole row too (R7 / I33), not just the magnifier slot.
   if (L.listHeader().contains(x, y)) {
     t.kind = om::ui::PressKind::Button;
-    t.rect = L.searchSlot();
+    t.rect = L.listHeader();
     return t;
   }
   return om::ui::pressTargetForNodesRow(L, g_nodeScroll, g_nodeShown, x, y);

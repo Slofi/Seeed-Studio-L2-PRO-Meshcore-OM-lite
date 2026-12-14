@@ -78,9 +78,11 @@ using SettingsKeyHit = EditorKeyHit;
 // All hit tests are pure reads of the same layout the drawing used.
 int settingsTabHit(const SettingsView& v, int x, int y);          // 0..4 or -1
 bool settingsBackHit(const SettingsView& v, int x, int y);
-// EST-363: the title row's commit action ("Use", "Set", "Apply"). True only when the page has one and
-// the finger is on it; the caller decides what a dim (titleActionOn == false) tap does, namely nothing.
+// EST-363: the title row's commit action ("Use", "Set", "Apply"). True only when the page has one,
+// it is enabled (titleActionOn true) and the finger is on it; S542 X3 (R5) makes a dim action no hit
+// rectangle at all.
 bool settingsTitleActionHit(const SettingsView& v, int x, int y);
+// S542 X3 (R5): only an acting row answers; Value/Note/Section/Warn and a stepper's middle are -1.
 int settingsRowHit(const SettingsView& v, int x, int y);          // row index or -1
 int settingsStepperHit(const SettingsView& v, int x, int y);      // -1 / +1 on a stepper, else 0
 // The sheet key under (x, y); pressed=false when the point is not on a key (above the sheet, a gap).

@@ -68,6 +68,14 @@ int messageSheetRowAt(const MessageSheetLayout& g, int px, int py) {
   return -1;
 }
 
+int messageSheetActionRowAt(const MessageSheetLayout& g, const SheetRow* rows, int rowCount, int px,
+                            int py) {
+  const int i = messageSheetRowAt(g, px, py);
+  if (i < 0 || rows == nullptr || i >= rowCount) return -1;
+  if (!sheetRowTappable(rows[i].action)) return -1;
+  return i;
+}
+
 int formatMessagePath(char* out, size_t cap, const uint8_t* path, uint8_t hashSize, uint8_t count,
                       PathNameFn resolve, void* ctx) {
   if (out == nullptr || cap == 0) return 0;

@@ -206,7 +206,8 @@ static void testHiddenGhostGlyphs() {
     const MapMarker m = markerAt(x, y);
     CHECK(mapHitAt(c, &m, 1, x, y).kind == MapHitKind::TabsToggle);
     const PressTarget t = pressTargetForMap(c, &m, 1, x, y);
-    CHECK(t.valid() && sameRect(t.rect, c.chipTap));
+    // S542 X3 (R7): hidden, the sliver's pressed rect is the sliver itself, not the top-right chip.
+    CHECK(t.valid() && sameRect(t.rect, tabs[i].rect));
   }
   {
     const int x = 315;   // inside both the sliver (314..320) and the 17 px glyph box (299..316)

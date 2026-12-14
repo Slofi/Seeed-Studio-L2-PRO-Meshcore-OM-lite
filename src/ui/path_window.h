@@ -98,7 +98,11 @@ struct PathWindowLayout {
   Rect panel;
   Rect head;
   Rect list;
-  Rect footer;
+  Rect footer;       // the DRAWN floor row (kSheetRowH = 24 px)
+  // S542 X3 (R11): the footer's hit/pressed rect, kTapMin tall (tapRectAround around the drawn
+  // footer). The hop rows above it are inert (only "Show on map" acts), so this margin cannot
+  // overlap another target. Empty-meaning: built always; only the active footer uses it.
+  Rect footerTap;
   int hopCount = 0;
   int visibleRows = 0;
 };

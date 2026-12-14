@@ -77,6 +77,17 @@ constexpr Rect tapRectAround(const Rect& drawn, const Rect& bounds, int16_t limi
   return Rect{(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h};
 }
 
+// S542 X3 (R11): in the chat/Settings dropdown the pinned Manage footer is DRAWN 26 px but its
+// tap rect is kTapMin (selManageTap, 4 px taller, reaching up into the list's bottom edge). The
+// list rows' hit rectangles stop at manageTap.y so the expanded target never overlaps a row; the
+// drawing still clips to the full list (this helper is for the hit test / pressed rect only).
+constexpr Rect selListHitRect(const Rect& list, const Rect& manageTap) {
+  Rect h = list;
+  if (!manageTap.empty() && manageTap.y < h.bottom()) h.h = (int16_t)(manageTap.y - h.y);
+  if (h.h < 0) h.h = 0;
+  return h;
+}
+
 // Touch controllers may report a coordinate on or past the panel edge (the GT911 at the very bottom
 // has been seen to report 239 or more after rotation). Clamp into the screen before any hit test, so
 // a finger on the last pixel row is still a finger on the bottom key, not "outside".

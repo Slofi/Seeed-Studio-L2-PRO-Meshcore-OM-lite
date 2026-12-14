@@ -48,6 +48,9 @@ struct PressTarget {
   uint32_t cp = 0;           // Key: the character the preview bubble shows (0 = none)
   Rect bubbleKey;            // Key: the DRAWN key the bubble is centred on (empty = rect)
   int16_t bubbleTopLimit = 0;   // Key: the draft line's top y (0 = no limit)
+  // S542 X3 (R7): a destructive red control keeps the danger tint under the finger
+  // (kPressedDangerTint = kBad) instead of lighting up gold.
+  bool danger = false;
 
   bool valid() const { return kind != PressKind::None && !rect.empty(); }
 };

@@ -107,6 +107,8 @@ PathWindowLayout pathWindowLayout(const Layout& L, int hopCount) {
   g.list = Rect{kSheetPadX, g.head.bottom(), (int16_t)(L.width - 2 * kSheetPadX),
                 (int16_t)(rows * kSheetRowH)};
   g.footer = Rect{kSheetPadX, g.list.bottom(), (int16_t)(L.width - 2 * kSheetPadX), kSheetRowH};
+  // S542 X3 (R11): the drawn footer stays 24 px; its hit/pressed rect is kTapMin around it.
+  g.footerTap = tapRectAround(g.footer, g.panel);
   return g;
 }
 

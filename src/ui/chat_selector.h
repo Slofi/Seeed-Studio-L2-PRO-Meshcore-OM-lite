@@ -64,8 +64,11 @@ inline SelectorHitResult selectorHit(const SelectorModel& m, const Rect& panel, 
     r.kind = SelectorHitKind::Manage;
     return r;
   }
-  if (!list.empty() && list.contains(x, y)) {
-    const int i = selRowAt(list, m.channelCount, m.dmCount, m.scroll, y);
+  // S542 X3 (R11): callers pass the Manage footer's expanded kTapMin rect as `manage`; the list's
+  // hit area stops at manage.y (selListHitRect) so the two targets never overlap.
+  const Rect hitList = selListHitRect(list, manage);
+  if (!hitList.empty() && hitList.contains(x, y)) {
+    const int i = selRowAt(hitList, m.channelCount, m.dmCount, m.scroll, y);
     if (i >= 0 && i < m.chatCount) {
       r.kind = SelectorHitKind::Row;
       r.row = i;

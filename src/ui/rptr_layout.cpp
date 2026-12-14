@@ -238,12 +238,19 @@ RptrHitResult rptrPageHitAt(const RptrPageLayout& a, const rptr::ScreenOut& scre
     const RptrRowRects r = rptrPageRowRects(a, row, i, scroll);
     const Rect visible = r.body.intersect(a.body);
     if (visible.empty() || !visible.contains(x, y)) continue;
+    // S542 X3 (R5): a row that does not ACT has no hit rectangle at all (RPTR fact/progress/info
+    // rows: Regions/Clock/Signal before login, the Scanning progress row, neighbour rows, the
+    // Position Note, Regions "not read"). rptr::tappable() is the one owner of that rule.
+    if (!rptr::tappable(row.act)) return out;
     out.row = i;
-    if (row.stepKeys && r.keyATap.contains(x, y)) {
-      out.kind = RptrHit::RowMinus;
-    } else if (row.stepKeys && r.keyBTap.contains(x, y)) {
-      out.kind = RptrHit::RowPlus;
-    } else if ((row.arrow || row.key[0]) && r.keyATap.contains(x, y)) {
+    if (row.stepKeys) {
+      // S542 X3 (R5): a stepper's middle plate is inert too; only the -/+ keys answer.
+      if (r.keyATap.contains(x, y)) out.kind = RptrHit::RowMinus;
+      else if (r.keyBTap.contains(x, y)) out.kind = RptrHit::RowPlus;
+      else out.row = -1;
+      return out;
+    }
+    if ((row.arrow || row.key[0]) && r.keyATap.contains(x, y)) {
       out.kind = RptrHit::RowKey;
     } else {
       out.kind = RptrHit::RowBody;

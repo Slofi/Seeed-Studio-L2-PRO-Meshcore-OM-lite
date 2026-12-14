@@ -58,14 +58,15 @@ NodeSheetLayout nodeSheetLayout(const Layout& L, int rowCount) {
   if (rowCount < 0) rowCount = 0;
   if (rowCount > kMaxNodeMenuRows) rowCount = kMaxNodeMenuRows;
   g.rowCount = rowCount;
-  const int16_t h = (int16_t)(2 * kSheetPadY + kSheetHeadH + rowCount * kNodeSheetRowH);
+  const int16_t rowH = nodeSheetRowHeight(rowCount);
+  const int16_t h = (int16_t)(2 * kSheetPadY + kSheetHeadH + rowCount * rowH);
   g.panel = Rect{0, (int16_t)(L.height - h), L.width, h};
   g.head = Rect{kSheetPadX, (int16_t)(g.panel.y + kSheetPadY),
                 (int16_t)(L.width - 2 * kSheetPadX), kSheetHeadH};
   int16_t y = g.head.bottom();
   for (int i = 0; i < rowCount; ++i) {
-    g.rows[i] = Rect{kSheetPadX, y, (int16_t)(L.width - 2 * kSheetPadX), kNodeSheetRowH};
-    y = (int16_t)(y + kNodeSheetRowH);
+    g.rows[i] = Rect{kSheetPadX, y, (int16_t)(L.width - 2 * kSheetPadX), rowH};
+    y = (int16_t)(y + rowH);
   }
   return g;
 }

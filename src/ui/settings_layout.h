@@ -160,6 +160,22 @@ struct SettingRow {
 // Button row too (it was 30, the old minimum). A Section label (20), a Warn box (44) and a Note (22)
 // are text, not targets, so they keep the height their words need. A Button's drawn box follows its
 // row (r.h - 6), so the key grows with it.
+// S542 X3 (R5): only the rows that ACT are hit targets. Value/Note/Section/Warn are read-only text
+// (no hit rectangle, no pressed look); a Stepper's body is inert too and only its -/+ keys act
+// (handled separately by settingsStepMinusTapRect / settingsStepPlusTapRect).
+constexpr bool settingsRowTappable(SetRowKind kind) {
+  switch (kind) {
+    case SetRowKind::Chevron:
+    case SetRowKind::Check:
+    case SetRowKind::Toggle:
+    case SetRowKind::Button:
+    case SetRowKind::Selector:
+      return true;
+    default:
+      return false;
+  }
+}
+
 constexpr int16_t settingsRowHeight(SetRowKind kind) {
   switch (kind) {
     case SetRowKind::Section: return 20;
@@ -207,6 +223,10 @@ struct SettingsLayout {
   Rect selPanel;
   Rect selList;
   Rect selManage;
+  // S542 X3 (R11): the Manage footer is DRAWN 26 px (selManage), and its hit/pressed rectangle is
+  // kTapMin (30 px), extending 4 px up into the list's bottom edge. selListHitRect() keeps the list
+  // rows' tap rectangles above selManageTap.y so the two never overlap.
+  Rect selManageTap;
 };
 
 constexpr SettingsLayout settingsLayoutFor(int16_t w, int16_t h, bool subPage,
@@ -246,6 +266,7 @@ constexpr SettingsLayout settingsLayoutFor(int16_t w, int16_t h, bool subPage,
     L.selPanel = Rect{L.body.x, top, L.body.w, (int16_t)(L.body.bottom() - top)};
     L.selManage = Rect{L.selPanel.x, (int16_t)(L.selPanel.bottom() - kSelManageH), L.selPanel.w,
                        kSelManageH};
+    L.selManageTap = tapRectAround(L.selManage, L.selPanel);
     L.selList = Rect{L.selPanel.x, L.selPanel.y, L.selPanel.w,
                      (int16_t)(L.selManage.y - L.selPanel.y)};
   }

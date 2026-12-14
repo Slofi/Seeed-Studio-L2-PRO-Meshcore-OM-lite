@@ -1488,6 +1488,8 @@ static void rptrPageRowTapped(const om::rptr::UiRow& row, bool key, int dir) {
       }
       break;
     case om::rptr::Act::Step:
+      // S542 X3 (R5): only the -/+ keys act; the middle plate (dir == 0) is inert.
+      if (dir == 0) break;
       if (g_rptrPage == om::rptr::Page::Radio) {
         om::rptr::radioStep(&g_rptrDraft.v.radio, (om::rptr::RadioKey)row.index, dir);
       } else if (g_rptrPage == om::rptr::Page::Tx) {
@@ -1767,6 +1769,10 @@ static bool handleRptrTap(int x, int y) {
     case om::ui::RptrHit::RowPlus: {
       if (hit.row < 0 || hit.row >= g_rptrViewStore.screen.count) return true;
       const om::rptr::UiRow& row = g_rptrViewStore.screen.rows[hit.row];
+      // S542 X3 (R5): rptrPageHitAt() already filters inert rows, but the tap handler refuses them
+      // too (belt and braces), and a stepper's middle plate never acts.
+      if (!om::rptr::tappable(row.act)) return true;
+      if (row.stepKeys && hit.kind == om::ui::RptrHit::RowBody) return true;
       if (row.act == om::rptr::Act::Forget) {
         // S542 X2 (E096): Forget password asks in the danger-red sheet first.
         rptrAskForgetPassword();

@@ -308,22 +308,33 @@ ChatLayout chatLayoutFor(const Layout& L, bool osk, bool replying, bool nums, bo
     g.msgs = Rect{L.content.x, g.head.bottom(), L.content.w,
                   (int16_t)(g.compose.y - g.head.bottom())};
 
-    // The draft field is the whole compose row: the Send button moved into the keyboard (Filip,
-    // 2026-11-10) and the keyboard button is gone too (tapping the field opens the sheet).
-    // EST-S517-size: the DRAWN plate stays kFieldH; the TAP band is the whole compose row, so the
-    // few pixels above and below the plate are the same door and the pressed look covers them.
+    // S546 round P: the share-position pin key at the LEFT end of the closed compose row. It is
+    // DRAWN 26 x 26 and its tap/pressed rect is kTapMin (30 x 30), covering the row's full height.
+    // The draft plate and its tap band shrink by the key's width so the two never overlap: the pin
+    // can never open the keyboard, and the field tap can never trigger the pin.
+    g.sharePosTap = Rect{g.compose.x, g.compose.y, kSharePosKeyW, (int16_t)kTapMin};
+    g.sharePos = Rect{(int16_t)(g.sharePosTap.x + (g.sharePosTap.w - kSharePosKeySize) / 2),
+                      (int16_t)(g.sharePosTap.y + (g.sharePosTap.h - kSharePosKeySize) / 2),
+                      kSharePosKeySize, kSharePosKeySize};
+
+    // The draft field fills the rest of the compose row: the Send button moved into the keyboard
+    // (Filip, 2026-11-10) and the keyboard button is gone too (tapping the field opens the sheet).
+    // EST-S517-size: the DRAWN plate stays kFieldH; the TAP band is the rest of the compose row, so
+    // the few pixels above and below the plate are the same door and the pressed look covers them.
     const int16_t rowY = (int16_t)(g.compose.y + 1 + (kComposeH - 1 - kFieldH) / 2);
-    g.field = Rect{(int16_t)(g.compose.x + kComposePadX), rowY,
-                   (int16_t)(g.compose.w - 2 * kComposePadX), kFieldH};
-    g.fieldTap = g.compose;
+    const int16_t fieldX = (int16_t)(g.sharePosTap.right() + kComposePadX);
+    g.field = Rect{fieldX, rowY, (int16_t)(g.compose.right() - kComposePadX - fieldX), kFieldH};
+    g.fieldTap = Rect{g.sharePosTap.right(), g.compose.y,
+                      (int16_t)(g.compose.w - kSharePosKeyW), g.compose.h};
     // 2026-11-15 (S508): the X inside the field's right end. The row keeps its full width; the X is
     // drawn and answered only while a draft exists, so an empty composer looks exactly as it did.
     g.fieldClear = Rect{(int16_t)(g.field.right() - kFieldPadX - kFieldClearW),
                         (int16_t)(g.field.y + (g.field.h - kFieldClearH) / 2), kFieldClearW,
                         kFieldClearH};
-    // EST-S517-size: the 14 px X gets a 30 x 30 finger target, centred and moved inside the compose
-    // row, so it can never reach into the tab bar below (the row is exactly kTapMin tall).
-    g.fieldClearTap = tapRectAround(g.fieldClear, g.compose);
+    // EST-S517-size: the 14 px X gets a 30 x 30 finger target, centred and moved inside the field's
+    // tap band (which S546 round P shrank past the pin slot), so it can never reach into the tab bar
+    // below (the row is exactly kTapMin tall) or into the pin key at the left.
+    g.fieldClearTap = tapRectAround(g.fieldClear, g.fieldTap);
   }
 
   // The selector drops down over the message area: the header's bottom edge to the compose line (or

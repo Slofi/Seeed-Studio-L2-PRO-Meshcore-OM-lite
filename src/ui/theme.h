@@ -400,6 +400,11 @@ constexpr int16_t kMsgStampW   = 5 * 6;
 // around it is the finger band. The 3 px it costs come out of the message band.
 constexpr int16_t kComposeH     = kTapMin;   // 1 px top line + 5 px + 20 px field + 4 px
 constexpr int16_t kComposePadX  = 6;
+// S546 round P: the share-position pin key at the LEFT end of the closed compose row. Drawn 26 x 26
+// (a map-pin icon from primitives), its tap/pressed rect is kTapMin (30 x 30) and it takes that
+// width from the row: the draft plate and its tap band shrink by kSharePosKeyW so nothing overlaps.
+constexpr int16_t kSharePosKeySize = 26;
+constexpr int16_t kSharePosKeyW    = kTapMin;
 constexpr int16_t kFieldH       = 20;
 constexpr int16_t kFieldPadX    = 5;
 constexpr int16_t kCaretH       = 9;

@@ -648,6 +648,15 @@ Command parseCommand(char* line) {
     return c;
   }
 
+  // S546 round P: `sharepos`, no arguments. Runs the pin key's confirmed action on the currently
+  // open chat without the pop-up, so a host can prove the real send path (and the refusal) without
+  // a finger. Any extra word is an argument error.
+  if (strcmp(verb, "sharepos") == 0) {
+    c.kind = Kind::SharePos;
+    if (cur.next() != nullptr) c.error = cur.bad() ? "quote" : "args";
+    return c;
+  }
+
   // Everything else, including anything that tries to read a key or a secret, is refused here and
   // never reaches a handler.
   c.error = "unknown";

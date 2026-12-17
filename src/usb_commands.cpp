@@ -1187,6 +1187,24 @@ void usbCommandExecute(char* text, char* reply, size_t cap) {
       return;
     }
 
+    // S546 round P: `sharepos` runs the SAME path the pin key's confirmed action runs on the
+    // currently open chat, WITHOUT the pop-up. The action prints its own single
+    // `[chat] position shared: ...` / `[chat] position share refused: no fix` line; the reply only
+    // carries the verdict, never a coordinate or the text (rule 9).
+    case om::usb::Kind::SharePos: {
+      const om::ui::SharePosResult r = om::app::sharePositionNow();
+      if (r == om::ui::SharePosResult::NoFix) {
+        cmdError(reply, cap, "refused: no fix");
+        return;
+      }
+      if (r != om::ui::SharePosResult::Sent) {
+        cmdError(reply, cap, "sharepos failed");
+        return;
+      }
+      snprintf(reply, cap, "[cmd] ok sharepos");
+      return;
+    }
+
     case om::usb::Kind::Unknown:
     default:
       cmdError(reply, cap, "unknown");

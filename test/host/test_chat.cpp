@@ -242,12 +242,13 @@ static void testHeadAndSelector() {
   CHECK(c.headTitle.right() <= c.headDot.x - kElsewhereGap - kElsewhereW);
   CHECK(!c.headTitle.overlaps(c.headDot));
 
-  // --- the compose line: the draft field only (no Send, no keyboard button) ---
-  CHECK(c.field.x == c.compose.x + kComposePadX);
+  // --- the compose line: the share-position pin at the left, then the draft field ---
+  // S546 round P: the pin key takes kSharePosKeyW; the field and its tap band shrink by that width.
+  CHECK(c.field.x == c.compose.x + kSharePosKeyW + kComposePadX);
   CHECK(c.field.right() == c.compose.right() - kComposePadX);
-  CHECK(c.field.w == c.compose.w - 2 * kComposePadX);
+  CHECK(c.field.w == c.compose.w - kSharePosKeyW - 2 * kComposePadX);
   CHECK(c.field.h == kFieldH);
-  // the field sits inside the row, so the whole compose band is one tap target
+  // the field sits inside the row, beside the pin's own slot
   CHECK(c.field.y > c.compose.y && c.field.bottom() < c.compose.bottom());
   CHECK(!c.field.empty());
 

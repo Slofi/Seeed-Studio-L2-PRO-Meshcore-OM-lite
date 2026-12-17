@@ -131,11 +131,16 @@ static void testChat() {
   atLeastMinimum(closed.head, "chat: the header (selector opener)");
   atLeastMinimum(closed.advert, "chat: the ADVERT key");
 
-  // The compose row: its band is the tap, the drawn plate is unchanged.
+  // The compose row: its band is the tap, the drawn plate is unchanged; the share-position pin
+  // key (S546 round P) takes its own kTapMin slot at the left and the field band shrinks.
   CHECK(closed.compose.h == kTapMin);
   CHECK(closed.field.h == kFieldH);
-  CHECK(closed.fieldTap.h == kTapMin && closed.fieldTap.w == closed.compose.w);
+  CHECK(closed.fieldTap.h == kTapMin && closed.fieldTap.w == closed.compose.w - kSharePosKeyW);
   CHECK(containsRect(closed.fieldTap, closed.field));
+  CHECK(closed.sharePos.w == kSharePosKeySize && closed.sharePos.h == kSharePosKeySize);
+  atLeastMinimum(closed.sharePosTap, "chat: the share-position pin");
+  CHECK(containsRect(closed.sharePosTap, closed.sharePos));
+  CHECK(!closed.sharePosTap.overlaps(closed.fieldTap));
   atLeastMinimum(closed.fieldClearTap, "chat: the compose field's X");
   CHECK(containsRect(closed.fieldClearTap, closed.fieldClear));
   CHECK(!closed.fieldClearTap.overlaps(L.tabbar));

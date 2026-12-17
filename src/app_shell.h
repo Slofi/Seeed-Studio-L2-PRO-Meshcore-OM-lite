@@ -8,6 +8,7 @@
 #include "board.h"
 #include "history_store.h"
 #include "mesh_link.h"
+#include "ui/share_pos.h"
 #include "ui/screen_chat.h"
 #include "ui/screen_nodes.h"
 
@@ -43,6 +44,11 @@ struct ChatShownInfo {
   bool newestReal = false;
 };
 ChatShownInfo chatShown(int i);
+
+// S546 round P: the share-position action on the CURRENTLY OPEN chat, the same path the pin key's
+// confirmed action runs, without the pop-up (the pop-up is for the finger). Prints the one
+// `[chat] position shared: ...` or `[chat] position share refused: no fix` log line itself.
+ui::SharePosResult sharePositionNow();
 
 }  // namespace app
 }  // namespace om

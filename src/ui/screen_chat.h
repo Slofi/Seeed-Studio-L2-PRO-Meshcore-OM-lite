@@ -105,6 +105,8 @@ enum class ChatHit : uint8_t {
   // S541 round B: the path window. PathShowMap is its pinned command; PathHop is a row or the
   // header (consumed, no action); PathClose is a release that reached a point outside it.
   PathShowMap, PathHop, PathClose,
+  // S546 round P: the share-position pin key at the left end of the CLOSED compose row.
+  SharePos,
 };
 
 struct ChatHitResult {

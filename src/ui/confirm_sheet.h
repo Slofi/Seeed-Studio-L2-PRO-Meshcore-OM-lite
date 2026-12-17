@@ -62,6 +62,10 @@ enum class ConfirmKind : uint8_t {
   RptrApply,         // Apply a draft page (gold)
   RptrApplyDanger,   // Apply Radio, or Repeat turned off (red)
   RptrPathHash,      // More > Path hash cycle (gold)
+  // S546 round P: share the GPS position into the open chat. `value` is the whole question (built
+  // by ui/share_pos.h); `on` carries the danger flag (false = gold for a DM or private channel,
+  // true = red for a channel anyone can read).
+  SharePosition,
 };
 
 // Destructive answers keep the red key; non-destructive confirmations use the gold one. Turning
@@ -83,6 +87,10 @@ constexpr bool confirmIsDangerous(ConfirmKind k, bool nextOn = true) {
     case ConfirmKind::BtSwitch:
     case ConfirmKind::KeyboardSwitch:
       return !nextOn;
+    // S546 round P: the share question's `on` flag IS its danger answer (ui/share_pos.h decides:
+    // red for the Public channel / a '#' hashtag channel, gold for a DM and a private channel).
+    case ConfirmKind::SharePosition:
+      return nextOn;
     default:
       return false;
   }
@@ -102,6 +110,7 @@ constexpr const char* confirmVerbFor(ConfirmKind k, bool nextOn = true) {
     case ConfirmKind::RptrRemoveRegion: return "Remove";
     case ConfirmKind::RptrSetClock:   return "Set clock";
     case ConfirmKind::RptrForgetPassword: return "Forget";
+    case ConfirmKind::SharePosition:  return "Send";
     case ConfirmKind::WifiSwitch:
     case ConfirmKind::BtSwitch:
     case ConfirmKind::KeyboardSwitch:
@@ -185,6 +194,11 @@ inline void confirmQuestionFor(ConfirmKind k, bool nextOn, const char* value, ch
     case ConfirmKind::RptrPathHash:
       snprintf(out, (size_t)cap, "Change path hash to %s?", v);
       break;
+    case ConfirmKind::SharePosition:
+      // S546 round P: ui/share_pos.h's sharePosQuestion() already built the whole question (fresh or
+      // with the fix's age) and the shell handed it in as `value`.
+      snprintf(out, (size_t)cap, "%s", v);
+      break;
     default:
       out[0] = 0;
       break;
@@ -237,7 +251,9 @@ constexpr bool confirmCancelOnPress(const ConfirmSheetLayout& m, int x, int y) {
 // ------------------------------------------------------------------------------------ the state
 // The sheet's whole state. One instance app-wide (the shell's g_ask).
 struct ConfirmAsk {
-  static constexpr int kValueCap = 80;   // "Apply <page> changes to <repeater>" / clock question
+  // S546 round P: raised 80 -> 96 so the longest share question (a 35-byte "DM: <name>" or a 31-byte
+  // channel name plus "(fix 23 h 59 min old)") survives begin()'s bounded copy intact.
+  static constexpr int kValueCap = 96;   // "Apply <page> changes to <repeater>" / clock / share question
   static constexpr int kTextCap = 160;
 
   bool open = false;

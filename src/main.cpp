@@ -55,6 +55,7 @@
 #include "ui/boot_splash.h"     // S541 R: the animated boot splash
 #include "ui/channel_scope.h"   // S509: the per-channel Region / scope model
 #include "ui/compose_text.h"
+#include "ui/share_pos.h"       // S546 round P: the GPS position share rules (pure, host-tested)
 #include "ui/dm_delivery.h"
 #include "ui/emoji.h"
 #include "ui/emoji_persist.h"     // EST-399: the Recent row's batched NVS write
@@ -1211,6 +1212,28 @@ static int chatDraftAllowance() {
   return om::ui::composeAllowance(replying, g_replyName, om::meshNodeName());
 }
 
+// S546 round P: the one air door into the OPEN chat, shared by the typed send and the position
+// share. `wire` is the exact text the radio frame carries (chatSend() adds a channel reply mention
+// before this call). It goes through the same two facade doors a typed message uses: meshDmSend
+// for a DM thread, meshLinkSend for a channel, with the same Sent / Error sound. It never touches
+// the draft, the reply bar or the keyboard.
+static bool chatSendOnOpenChat(const char* wire, bool dm) {
+  if (dm) {
+    const int thread = chatThread(g_chatSel);
+    if (thread < 0) return false;
+    const bool sent = om::meshDmSend(thread, wire);
+    if (sent) om::sounds::playEvent(SoundEvent::Sent);
+    else om::sounds::playEvent(SoundEvent::Error);
+    return sent;
+  }
+  const int chan = chatChannel(g_chatSel);
+  if (chan < 0) return false;
+  const bool sent = om::meshLinkSend(chan, wire);
+  if (sent) om::sounds::playEvent(SoundEvent::Sent);
+  else om::sounds::playEvent(SoundEvent::Error);
+  return sent;
+}
+
 // Send on the open chat. A channel reply travels as "@Name text": MeshCore's message format has no
 // reply field (checked in Packet/BaseChatMesh), and the mention is what the bots already understand.
 // A DM has exactly one reader, so its reply bar marks what the text answers without adding bytes to
@@ -1227,9 +1250,7 @@ static bool chatSend() {
   }
   const int thread = chatThread(g_chatSel);
   if (thread >= 0) {
-    const bool sent = om::meshDmSend(thread, g_kbText);
-    if (sent) om::sounds::playEvent(SoundEvent::Sent);
-    else om::sounds::playEvent(SoundEvent::Error);
+    const bool sent = chatSendOnOpenChat(g_kbText, true);
     // EST-399: the verdict and the length, never the draft (rule 9; EST-396 #2).
     Serial.printf("[mc] UI DM send: %s, %u B\n", sent ? "ok" : "failed",
                   (unsigned)strlen(g_kbText));
@@ -1244,9 +1265,7 @@ static bool chatSend() {
   } else {
     snprintf(wire, sizeof(wire), "%s", g_kbText);
   }
-  const bool sent = om::meshLinkSend(chan, wire);
-  if (sent) om::sounds::playEvent(SoundEvent::Sent);
-  else om::sounds::playEvent(SoundEvent::Error);
+  const bool sent = chatSendOnOpenChat(wire, false);
   // EST-399: same rule for the channel send (this one also carries the reply mention).
   Serial.printf("[mc] UI send: %s, %u B%s\n", sent ? "ok" : "failed", (unsigned)strlen(wire),
                 replying ? ", reply" : "");
@@ -1495,6 +1514,62 @@ static void chatAdvertSend(bool flood) {
   showToast(msg);
 }
 
+// S546 round P: the GPS receiver's own point as a share decision. g_gps is the receiver's state
+// (valid, lat, lon, lastFixMs); the Fixed source is deliberately never read here.
+static om::ui::SharePosDecision sharePosNow() {
+  return om::ui::sharePosDecide(g_gps.valid, g_gps.lat, g_gps.lon, g_gps.lastFixMs, millis());
+}
+
+// The confirmed action (and the USB `sharepos` command): send the current GPS position into the
+// open chat through chatSendOnOpenChat, so the ring, history, sounds and delivery ticks behave
+// exactly like a typed message. The draft, the reply bar and the keyboard are NOT touched and no
+// "@Name" mention is added. One log line: outcome, chat kind and fix age only (rule 9).
+static om::ui::SharePosResult sharePositionSendNow() {
+  const om::ui::SharePosDecision d = sharePosNow();
+  if (d.state == om::ui::SharePosState::None) {
+    Serial.println("[chat] position share refused: no fix");
+    return om::ui::SharePosResult::NoFix;
+  }
+  char msg[96];
+  om::ui::sharePosText(d, msg, sizeof(msg));
+  const bool dm = chatThread(g_chatSel) >= 0;
+  const int allow = om::ui::sharePosBudget(dm, om::meshNodeName());
+  bool sent = false;
+  if ((int)strlen(msg) <= allow) sent = chatSendOnOpenChat(msg, dm);
+  char fixLine[40];
+  if (d.state == om::ui::SharePosState::Fresh) {
+    snprintf(fixLine, sizeof(fixLine), "fix fresh");
+  } else {
+    snprintf(fixLine, sizeof(fixLine), "fix %lu s old", (unsigned long)(d.ageMs / 1000u));
+  }
+  Serial.printf("[chat] position shared: %s, %s, %s\n", sent ? "ok" : "failed",
+                dm ? "dm" : "channel", fixLine);
+  return sent ? om::ui::SharePosResult::Sent : om::ui::SharePosResult::Failed;
+}
+
+// The pin key's tap: state c refuses with the one toast and no popup; state a/b opens THE popup
+// with the chat's name and (for an old fix) its age, coloured red for a public channel and gold
+// for a DM or private channel (ui/share_pos.h decides).
+static void sharePositionAsk() {
+  const om::ui::SharePosDecision d = sharePosNow();
+  if (d.state == om::ui::SharePosState::None) {
+    Serial.println("[chat] position share refused: no fix");
+    showToast("No GPS fix yet.");
+    return;
+  }
+  const bool dm = chatThread(g_chatSel) >= 0;
+  const int chan = dm ? -1 : chatChannel(g_chatSel);
+  const om::McChannel* ch = chan >= 0 ? &om::mcChannel(chan) : nullptr;
+  const char* chatName =
+      (g_chatSel >= 0 && g_chatSel < g_chatCount) ? g_chats[g_chatSel].name : "this chat";
+  const bool danger = om::ui::sharePosDanger(
+      dm, ch != nullptr ? ch->name : nullptr, ch != nullptr ? ch->secret : nullptr,
+      om::mcPublicPsk());
+  char question[128];
+  om::ui::sharePosQuestionFor(d, chatName, question, sizeof(question));
+  askChange(om::ui::ConfirmKind::SharePosition, 0, question, danger);
+}
+
 // One tap on the Chat tab. The screen says what was hit with the same rectangles it drew.
 static void handleChatTap(int x, int y) {
   const om::ui::Layout& L = om::ui::l2();
@@ -1605,6 +1680,12 @@ static void handleChatTap(int x, int y) {
     case om::ui::ChatHit::ClearDraft:
       g_kbText[0] = 0;
       Serial.printf("[chat] draft discarded\n");   // the act, never the text (rule 9)
+      break;
+    // S546 round P: the pin key at the left end of the closed compose row. One GPS decision: state c
+    // shows the one toast and no popup; state a/b asks THE popup, and the confirmed action runs
+    // sharePositionSendNow() through the same air door as a typed message.
+    case om::ui::ChatHit::SharePos:
+      sharePositionAsk();
       break;
     case om::ui::ChatHit::Outside:
       // Belt and braces: the shell already closed the sheet on the PRESS that landed above it and
@@ -3475,6 +3556,12 @@ static void applyConfirmed(om::ui::ConfirmKind kind, int arg, bool on, const cha
     case om::ui::ConfirmKind::ResetPath:
       // S542 X2: Nodes > long-press menu > Reset path (gold Reset; nothing is deleted).
       om::nodes_tab::resetPathConfirmed(value);
+      break;
+    case om::ui::ConfirmKind::SharePosition:
+      // S546 round P: the GPS position share the popup asked about. The message appearing in the
+      // chat is the feedback; on failure chatSendOnOpenChat plays the Error sound, like a typed
+      // send. No toast either way, and the draft / reply bar / keyboard stay untouched.
+      sharePositionSendNow();
       break;
     case om::ui::ConfirmKind::RptrRestart:
     case om::ui::ConfirmKind::RptrRemoveRegion:
@@ -6145,6 +6232,10 @@ ChatShownInfo chatShown(int i) {
   out.newestReal = g_chatShown[i].newestReal;
   return out;
 }
+
+// S546 round P: the USB `sharepos` command's door — the pin key's confirmed action on the currently
+// open chat, without the popup. The action prints its one log line; this returns the verdict.
+ui::SharePosResult sharePositionNow() { return ::sharePositionSendNow(); }
 
 }  // namespace app
 }  // namespace om

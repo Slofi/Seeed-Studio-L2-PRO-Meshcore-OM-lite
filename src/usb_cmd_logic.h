@@ -43,6 +43,7 @@ enum class Kind : uint8_t {
   Pos,      // pos gps | pos fixed-here   (EST-384: the node's own position source)
   Https,    // https probe   (EST-388: one measured HTTPS GET to the game server, from the loop)
   Grove,    // grove on|off|status   (EST-412: Grove VCC through expander bit 7, nothing else)
+  SharePos, // sharepos   (S546 round P: the pin key's confirmed action on the open chat, no popup)
 };
 
 // A parsed command. `target` and `text` point into the line given to parseCommand(), which is

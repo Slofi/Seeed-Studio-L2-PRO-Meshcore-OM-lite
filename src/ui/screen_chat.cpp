@@ -341,8 +341,25 @@ void drawClearButton(lgfx::LovyanGFX* d, const Rect& r, bool enabled) {
   drawClearCross(d, r, ink);
 }
 
-// The compose line (keyboard closed): the draft field only. EST-406 puts the send button on the
-// sheet's draft line just above the keyboard, so the closed line still only opens the sheet.
+// S546 round P: the share-position pin key at the left end of the closed compose row. Drawn 26 x 26
+// (the layout's sharePos rect), a standard key plate with a map pin built from primitives: a filled
+// head circle, a triangular tail to the point, and a dark centre hole. No font glyph or emoji needed.
+void drawSharePosKey(lgfx::LovyanGFX* d, const Rect& r) {
+  if (r.empty()) return;
+  d->fillRoundRect(r.x, r.y, r.w, r.h, kKeyRadius, kKeyBg);
+  d->drawRoundRect(r.x, r.y, r.w, r.h, kKeyRadius, kLine);
+  const int cx = r.x + r.w / 2;
+  const int cy = r.y + r.h / 2;
+  const int hy = cy - 3;   // the pin head's centre, with the tail's tip 8 px below the centre
+  d->fillCircle(cx, hy, 5, kInk);
+  d->fillTriangle(cx - 4, hy + 3, cx + 4, hy + 3, cx, cy + 8, kInk);
+  d->fillCircle(cx, hy, 2, kKeyBg);
+}
+
+// The compose line (keyboard closed): the share-position pin key at the left and the draft field.
+// EST-406 puts the send button on the sheet's draft line just above the keyboard, so the closed line
+// still only opens the sheet. S546 round P: the pin key's 30 x 30 slot shrinks the field and its
+// tap band (layout.h) so the two can never answer for each other.
 // 2026-11-15 (S508): while there IS a draft, the field's right end carries the same X, so a draft that
 // was typed on the CardKB (the sheet stays closed) can still be discarded in one tap. The text's room
 // stops before it, and an empty composer draws exactly what it always did.
@@ -350,6 +367,7 @@ void drawCompose(lgfx::LovyanGFX* d, const ChatView& v, const ChatLayout& g) {
   d->fillRect(g.compose.x, g.compose.y, g.compose.w, g.compose.h, kScreen);
   d->drawFastHLine(g.compose.x, g.compose.y, g.compose.w, kLine);
 
+  drawSharePosKey(d, g.sharePos);
   d->fillRoundRect(g.field.x, g.field.y, g.field.w, g.field.h, kRadius, kFieldBg);
   d->drawRoundRect(g.field.x, g.field.y, g.field.w, g.field.h, kRadius, kLine);
   if (draftClearable(v.draft) && !g.fieldClear.empty()) {
@@ -865,15 +883,21 @@ ChatHitResult chatScreenHit(const ChatView& v, int x, int y) {
     r.hit = ChatHit::Head;
     return r;
   }
-  // The whole compose row is the draft field: a tap anywhere on it opens the keyboard sheet. The one
-  // exception is the X in its right end while a draft exists (2026-11-15, S508): that tap discards.
-  if (draftClearable(v.draft) && !g.fieldClearTap.empty() && g.fieldClearTap.contains(x, y)) {
-    r.hit = ChatHit::ClearDraft;
-    return r;
-  }
-  if (g.fieldTap.contains(x, y)) {
-    r.hit = ChatHit::Field;
-    return r;
+  // S546 round P: the closed compose row's three doors, in one order shared with the host test:
+  // the share-position pin key's own 30 x 30 tap rect first (it is disjoint from the field band),
+  // then the draft's X while there is a draft (2026-11-15, S508), then the draft field's band.
+  switch (composeRowHitAt(g, draftClearable(v.draft), x, y)) {
+    case ComposeHit::SharePos:
+      r.hit = ChatHit::SharePos;
+      return r;
+    case ComposeHit::Clear:
+      r.hit = ChatHit::ClearDraft;
+      return r;
+    case ComposeHit::Field:
+      r.hit = ChatHit::Field;
+      return r;
+    default:
+      break;
   }
   if (g.msgs.contains(x, y)) {
     int16_t heights[kChatViewMsgs];
@@ -989,6 +1013,13 @@ PressTarget chatPressTarget(const ChatView& v, int x, int y) {
     case ChatHit::Head:
       t.kind = PressKind::Button;
       t.rect = chatHeadHitRect(g);   // header WITHOUT the ADVERT key (R7 / I34)
+      return t;
+    // S546 round P: the pin key's pressed look is its own 30 x 30 tap rect (X3: tap rect ==
+    // pressed rect), exactly the rectangle composeRowHitAt() answered.
+    case ChatHit::SharePos:
+      if (g.sharePosTap.empty()) return t;
+      t.kind = PressKind::Button;
+      t.rect = g.sharePosTap;
       return t;
     case ChatHit::Field:
       t.kind = PressKind::Row;

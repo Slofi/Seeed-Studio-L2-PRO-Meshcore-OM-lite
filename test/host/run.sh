@@ -114,7 +114,8 @@ BIN77="$(mktemp /tmp/om-lite-s542x1.XXXXXX)"
 BIN78="$(mktemp /tmp/om-lite-s542x2.XXXXXX)"
 BIN79="$(mktemp /tmp/om-lite-s542x3.XXXXXX)"
 BIN80="$(mktemp /tmp/om-lite-s542x4.XXXXXX)"
-trap 'rm -f "$BIN" "$BIN2" "$BIN3" "$BIN4" "$BIN5" "$BIN6" "$BIN7" "$BIN8" "$BIN9" "$BIN10" "$BIN11" "$BIN12" "$BIN13" "$BIN14" "$BIN15" "$BIN16" "$BIN17" "$BIN18" "$BIN19" "$BIN20" "$BIN21" "$BIN22" "$BIN23" "$BIN24" "$BIN25" "$BIN26" "$BIN27" "$BIN28" "$BIN29" "$BIN30" "$BIN31" "$BIN32" "$BIN33" "$BIN34" "$BIN35" "$BIN36" "$BIN37" "$BIN38" "$BIN39" "$BIN40" "$BIN41" "$BIN42" "$BIN43" "$BIN44" "$BIN45" "$BIN46" "$BIN47" "$BIN48" "$BIN49" "$BIN50" "$BIN51" "$BIN52" "$BIN53" "$BIN54" "$BIN55" "$BIN56" "$BIN57" "$BIN58" "$BIN59" "$BIN60" "$BIN61" "$BIN62" "$BIN63" "$BIN64" "$BIN65" "$BIN66" "$BIN67" "$BIN68" "$BIN69" "$BIN70" "$BIN71" "$BIN72" "$BIN73" "$BIN74" "$BIN75" "$BIN75R" "$BIN75D" "$BIN75S" "$BIN75T" "$BIN75K" "$BIN75Q" "$BIN76" "$BIN77" "$BIN78" "$BIN79" "$BIN80"' EXIT
+BIN81="$(mktemp /tmp/om-lite-s546share.XXXXXX)"
+trap 'rm -f "$BIN" "$BIN2" "$BIN3" "$BIN4" "$BIN5" "$BIN6" "$BIN7" "$BIN8" "$BIN9" "$BIN10" "$BIN11" "$BIN12" "$BIN13" "$BIN14" "$BIN15" "$BIN16" "$BIN17" "$BIN18" "$BIN19" "$BIN20" "$BIN21" "$BIN22" "$BIN23" "$BIN24" "$BIN25" "$BIN26" "$BIN27" "$BIN28" "$BIN29" "$BIN30" "$BIN31" "$BIN32" "$BIN33" "$BIN34" "$BIN35" "$BIN36" "$BIN37" "$BIN38" "$BIN39" "$BIN40" "$BIN41" "$BIN42" "$BIN43" "$BIN44" "$BIN45" "$BIN46" "$BIN47" "$BIN48" "$BIN49" "$BIN50" "$BIN51" "$BIN52" "$BIN53" "$BIN54" "$BIN55" "$BIN56" "$BIN57" "$BIN58" "$BIN59" "$BIN60" "$BIN61" "$BIN62" "$BIN63" "$BIN64" "$BIN65" "$BIN66" "$BIN67" "$BIN68" "$BIN69" "$BIN70" "$BIN71" "$BIN72" "$BIN73" "$BIN74" "$BIN75" "$BIN75R" "$BIN75D" "$BIN75S" "$BIN75T" "$BIN75K" "$BIN75Q" "$BIN76" "$BIN77" "$BIN78" "$BIN79" "$BIN80" "$BIN81"' EXIT
 g++ -std=c++17 -Wall -Wextra -Werror -O2 -I ../../src test_layout.cpp -o "$BIN"
 "$BIN"
 # Migration (EST-340): identity bytes, the 16-byte -> 32-byte channel secret mapping, the
@@ -877,3 +878,16 @@ g++ -std=c++17 -Wall -Wextra -Werror -O2 -I ../../src test_s542_x4.cpp \
   ../../src/ui/chat_layout.cpp ../../src/ui/rptr_layout.cpp ../../src/timekeeper.cpp \
   -o "$BIN80"
 "$BIN80"
+
+# S546 round P: share the GPS receiver's own position in the open chat. C++ + source checks: the
+# pure state decision (fresh/old/none, millis wrap), the age wording, the rounded 5-decimal
+# coordinate formatter, the text and the question both forms, the danger rule (Public by PSK,
+# '#tag' by name, private/DM gold), the longest case against BOTH budgets, the popup kind/verb/
+# danger wiring, the closed compose row's pin key (drawn 26 x 26, tap 30 x 30, no overlap with
+# field/fieldTap/fieldClearTap, SharePos on the pin and Field just right), the USB `sharepos`
+# parser, and the source checks (g_gps only, never posOwn()/Fixed, same meshDmSend/meshLinkSend
+# door, no draft/reply/keyboard change, no coordinate or text in a log, rule 9 negative controls).
+g++ -std=c++17 -Wall -Wextra -Werror -O2 -I ../../src test_s546_share.cpp \
+  ../../src/ui/chat_layout.cpp ../../src/usb_cmd_logic.cpp ../../src/sound_synth.cpp \
+  -o "$BIN81"
+"$BIN81"

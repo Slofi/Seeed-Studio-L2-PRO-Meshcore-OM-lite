@@ -146,6 +146,12 @@ struct ChatLayout {
   // EST-S517-size: drawn 14 x 14, tap 30 x 30 (the compose row's full height, see fieldTap).
   Rect fieldClear;
   Rect fieldClearTap;
+  // S546 round P: the share-position pin key at the LEFT end of the CLOSED compose row. `sharePos`
+  // is the DRAWN 26 x 26 key (a vector map pin); `sharePosTap` is its 30 x 30 tap/pressed rect.
+  // The field, fieldTap, fieldClear and fieldClearTap all shrink by the key's width (kSharePosKeyW),
+  // so the pin and the field band never overlap. Empty while the keyboard sheet is open.
+  Rect sharePos;
+  Rect sharePosTap;
   Rect keys[4][10];       // the DRAWN key rectangles (the mock's 4 px side pad stays visible)
   Rect keyHit[4][10];     // the touch rectangles: outer keys reach the screen edges, bottom row the floor
   uint8_t keyCount[4] = {0, 0, 0, 0};
@@ -168,6 +174,21 @@ inline Rect chatHeadHitRect(const ChatLayout& g) {
   if (g.advert.empty()) return g.head;
   const int16_t right = g.advert.x < g.head.right() ? g.advert.x : g.head.right();
   return Rect{g.head.x, g.head.y, (int16_t)(right - g.head.x), g.head.h};
+}
+
+// S546 round P: what the CLOSED compose row answers at a point. The pin key's own 30 x 30 tap rect
+// comes first (it is disjoint from the field's band), then the draft's X while there is a draft,
+// then the draft field's tap band. chatScreenHit() maps these to ChatHit::SharePos / ClearDraft /
+// Field, so the host test can prove the precedence without LovyanGFX.
+enum class ComposeHit : uint8_t { None = 0, SharePos, Clear, Field };
+
+inline ComposeHit composeRowHitAt(const ChatLayout& g, bool clearable, int x, int y) {
+  if (!g.sharePosTap.empty() && g.sharePosTap.contains(x, y)) return ComposeHit::SharePos;
+  if (clearable && !g.fieldClearTap.empty() && g.fieldClearTap.contains(x, y)) {
+    return ComposeHit::Clear;
+  }
+  if (!g.fieldTap.empty() && g.fieldTap.contains(x, y)) return ComposeHit::Field;
+  return ComposeHit::None;
 }
 
 // EST-406: does the draft send? False for a null, empty or whitespace-only draft, which is the send

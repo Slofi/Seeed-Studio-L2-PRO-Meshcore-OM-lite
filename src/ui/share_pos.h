@@ -6,7 +6,10 @@
 //     Fresh -> send as is; Old (the fix expired but this boot had one and its point is valid) ->
 //     allowed with the age in the question and in the text; None -> nothing is sent or asked.
 //   * the age wording ("45 s", "6 min", "2 h 5 min", "1 d"), wrap-safe in uint32 milliseconds.
-//   * the message text: the leading pin emoji, 5 decimals rounded, '-' for S/W, no padding.
+//   * the message text (S546 round P2): the leading pin emoji, then an OpenStreetMap link and a
+//     `geo:` link (full OM opens that one on its own map), one space between the pin, the links and
+//     the age note. Both links carry the same two coordinates formatted by sharePosCoordText
+//     (5 decimals rounded, '-' for S/W, no padding) - four identical coordinate copies in all.
 //   * the confirmation question, both forms.
 //   * the danger colour: a channel anyone can read (the Public PSK, or a '#' hashtag channel) is
 //     red; a DM and a private channel are gold. The Public channel is found by its PSK, never by
@@ -30,6 +33,15 @@ namespace ui {
 
 // U+1F4CD ROUND PUSHPIN, the one non-ASCII character in the shared text (4 UTF-8 bytes).
 constexpr const char* kSharePosPin = "\xF0\x9F\x93\x8D";
+
+// S546 round P2: the link pieces, named so the OM side can be checked against them.
+// The OSM link (verified in openstreetmap-website osm.js.erb: mlat+mlon put the marker and centre,
+// zoom is honoured, default 12; osm.org 301-redirects to www.openstreetmap.org keeping the query).
+// The geo: URI is what full OM opens on its own map.
+constexpr const char* kSharePosOsmPrefix = "https://osm.org/?mlat=";
+constexpr const char* kSharePosOsmMlon = "&mlon=";
+constexpr const char* kSharePosOsmZoom = "&zoom=17";
+constexpr const char* kSharePosGeoPrefix = "geo:";
 
 enum class SharePosState : uint8_t {
   None = 0,   // never had a fix this boot, or the point is invalid
@@ -102,23 +114,33 @@ inline void sharePosCoordText(double v, char* out, size_t cap) {
   else snprintf(out, cap, "%lu.%05lu", whole, frac);
 }
 
-// The text that goes on the air: "<pin> <lat>, <lon>" or, for an old fix,
-// "<pin> <lat>, <lon> (fix <age> old)". Empty when the state is None.
-inline void sharePosText(const SharePosDecision& d, char* out, size_t cap) {
-  if (out == nullptr || cap == 0) return;
+// The text that goes on the air (one space between every piece, no trailing space):
+//   fresh: "<pin> <OSM link> <geo link>"
+//   old:   "<pin> <OSM link> <geo link> (fix <age> old)"
+// e.g. "📍 https://osm.org/?mlat=46.04201&mlon=14.50451&zoom=17 geo:46.04201,14.50451"
+// Empty when the state is None. Returns snprintf's would-be length (callers can detect truncation
+// by comparing the return to cap), 0 when empty.
+inline int sharePosText(const SharePosDecision& d, char* out, size_t cap) {
+  if (out == nullptr || cap == 0) return 0;
   out[0] = 0;
-  if (d.state == SharePosState::None) return;
+  if (d.state == SharePosState::None) return 0;
   char lat[24];
   char lon[24];
   sharePosCoordText(d.lat, lat, sizeof(lat));
   sharePosCoordText(d.lon, lon, sizeof(lon));
+  int n = 0;
   if (d.state == SharePosState::Old) {
     char age[24];
     sharePosAgeText(d.ageMs, age, sizeof(age));
-    snprintf(out, cap, "%s %s, %s (fix %s old)", kSharePosPin, lat, lon, age);
+    n = snprintf(out, cap, "%s %s%s%s%s%s %s%s,%s (fix %s old)",
+                 kSharePosPin, kSharePosOsmPrefix, lat, kSharePosOsmMlon, lon, kSharePosOsmZoom,
+                 kSharePosGeoPrefix, lat, lon, age);
   } else {
-    snprintf(out, cap, "%s %s, %s", kSharePosPin, lat, lon);
+    n = snprintf(out, cap, "%s %s%s%s%s%s %s%s,%s",
+                 kSharePosPin, kSharePosOsmPrefix, lat, kSharePosOsmMlon, lon, kSharePosOsmZoom,
+                 kSharePosGeoPrefix, lat, lon);
   }
+  return n < 0 ? 0 : n;
 }
 
 // The confirmation question. `chatName` is the open chat's name as the Chat header shows it (the

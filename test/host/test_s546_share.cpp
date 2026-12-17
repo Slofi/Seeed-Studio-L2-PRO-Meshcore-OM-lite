@@ -4,9 +4,11 @@
 // C++ (pure, system g++):
 //   1. the pure rules in src/ui/share_pos.h: the three-state decision (fresh / old / none, including
 //      the uint32 millis() wrap), the age wording, the rounded 5-decimal coordinate formatter, the
-//      message text, the confirmation question (both forms) and the danger rule (Public by PSK,
-//      hashtag by name, private and DM gold);
-//   2. the longest text fits BOTH budgets (DM and channel with our own name, no reply mention);
+//      message text (pin + OpenStreetMap link + geo: link, one space between every piece, the same
+//      coordinates in all four places, no trailing space), the confirmation question (both forms)
+//      and the danger rule (Public by PSK, hashtag by name, private and DM gold);
+//   2. the longest text fits BOTH budgets (DM and channel with our own name, no reply mention), and
+//      the main.cpp send buffer holds it without truncation (snprintf's return compared to cap);
 //   3. the popup wiring: ConfirmKind::SharePosition, verb "Send", the question survives the bounded
 //      copy even at the longest DM/channel name, and the danger flag reaches the red key;
 //   4. the layout of the closed compose row: the pin key drawn 26 x 26, tap/pressed rect >= 30 x 30,
@@ -54,6 +56,13 @@ static void checkAtMost(const char* file, int line, const char* what, long long 
   }
 }
 
+static void checkAtLeast(const char* file, int line, const char* what, long long got, long long want) {
+  if (got < want) {
+    printf("FAIL %s:%d %s: got %lld, want >= %lld\n", file, line, what, got, want);
+    ++g_fail;
+  }
+}
+
 static void checkStr(const char* file, int line, const char* what, const char* got,
                      const char* want) {
   const char* g = got != nullptr ? got : "(null)";
@@ -73,8 +82,36 @@ static void checkTrue(const char* file, int line, const char* what, bool got) {
 
 #define CHECK_INT(got, want, what) checkInt(__FILE__, __LINE__, what, (long long)(got), (long long)(want))
 #define CHECK_AT_MOST(got, want, what) checkAtMost(__FILE__, __LINE__, what, (long long)(got), (long long)(want))
+#define CHECK_AT_LEAST(got, want, what) checkAtLeast(__FILE__, __LINE__, what, (long long)(got), (long long)(want))
 #define CHECK_STR(got, want, what) checkStr(__FILE__, __LINE__, what, got, want)
 #define CHECK_TRUE(cond, what) checkTrue(__FILE__, __LINE__, what, (cond))
+
+// Exactly one space between pieces: no leading, no trailing, no "  ".
+static bool singleSpacesOnly(const char* s) {
+  if (s == nullptr || s[0] == 0) return false;
+  const size_t n = strlen(s);
+  if (s[0] == ' ' || s[n - 1] == ' ') return false;
+  for (size_t i = 0; i + 1 < n; ++i) {
+    if (s[i] == ' ' && s[i + 1] == ' ') return false;
+  }
+  return true;
+}
+
+static int countChar(const char* s, char c) {
+  int n = 0;
+  for (; s != nullptr && *s != 0; ++s) {
+    if (*s == c) ++n;
+  }
+  return n;
+}
+
+static int countSubstr(const char* hay, const char* needle) {
+  if (hay == nullptr || needle == nullptr || needle[0] == 0) return 0;
+  int n = 0;
+  const size_t len = strlen(needle);
+  for (const char* p = strstr(hay, needle); p != nullptr; p = strstr(p + len, needle)) ++n;
+  return n;
+}
 
 static std::string readFile(const char* path) {
   std::ifstream in(path);
@@ -294,21 +331,56 @@ static void testFormatter() {
   sharePosCoordText(0.0, out, sizeof(out));
   CHECK_STR(out, "0.00000", "zero");
 
-  // Fresh text.
-  SharePosDecision fresh = sharePosDecide(true, 46.04201, 14.50451, 0, 1000);
-  char text[96];
-  sharePosText(fresh, text, sizeof(text));
-  CHECK_STR(text, "\xF0\x9F\x93\x8D 46.04201, 14.50451", "fresh text");
+  // Link pieces are named constants the OM side can be checked against.
+  CHECK_STR(kSharePosOsmPrefix, "https://osm.org/?mlat=", "OSM prefix constant");
+  CHECK_STR(kSharePosOsmMlon, "&mlon=", "OSM mlon constant");
+  CHECK_STR(kSharePosOsmZoom, "&zoom=17", "OSM zoom constant");
+  CHECK_STR(kSharePosGeoPrefix, "geo:", "geo prefix constant");
 
-  // Old text: the age is in the text too.
+  // The coordinates as the text must carry them (one formatter, four copies).
+  char lat[24];
+  char lon[24];
+  sharePosCoordText(46.04201, lat, sizeof(lat));
+  sharePosCoordText(14.50451, lon, sizeof(lon));
+
+  // Fresh text: pin, OSM link, geo: link, exactly one space between them.
+  SharePosDecision fresh = sharePosDecide(true, 46.04201, 14.50451, 0, 1000);
+  char text[160];
+  int n = sharePosText(fresh, text, sizeof(text));
+  CHECK_STR(text,
+            "\xF0\x9F\x93\x8D https://osm.org/?mlat=46.04201&mlon=14.50451&zoom=17 "
+            "geo:46.04201,14.50451",
+            "fresh text");
+  CHECK_INT(n, (int)strlen(text), "fresh sharePosText return");
+  CHECK_TRUE(singleSpacesOnly(text), "fresh: one space between pieces, no double space");
+  CHECK_INT(countChar(text, ' '), 2, "fresh: exactly two spaces (pin/OSM, OSM/geo)");
+  CHECK_TRUE(text[strlen(text) - 1] != ' ', "fresh: no trailing space");
+  CHECK_INT(countSubstr(text, lat), 2, "fresh: latitude appears in both links");
+  CHECK_INT(countSubstr(text, lon), 2, "fresh: longitude appears in both links");
+  CHECK_TRUE(strstr(text, kSharePosOsmPrefix) != nullptr && strstr(text, kSharePosOsmMlon) != nullptr &&
+                 strstr(text, kSharePosOsmZoom) != nullptr && strstr(text, kSharePosGeoPrefix) != nullptr,
+             "fresh: OSM and geo prefix constants present");
+
+  // Old text: the age note is one space after the geo link.
   SharePosDecision old = sharePosDecide(false, 46.04201, 14.50451, 1000000, 1000000 + 360000);
-  sharePosText(old, text, sizeof(text));
-  CHECK_STR(text, "\xF0\x9F\x93\x8D 46.04201, 14.50451 (fix 6 min old)", "old text");
+  n = sharePosText(old, text, sizeof(text));
+  CHECK_STR(text,
+            "\xF0\x9F\x93\x8D https://osm.org/?mlat=46.04201&mlon=14.50451&zoom=17 "
+            "geo:46.04201,14.50451 (fix 6 min old)",
+            "old text");
+  CHECK_INT(n, (int)strlen(text), "old sharePosText return");
+  CHECK_TRUE(singleSpacesOnly(text), "old: one space between pieces, no double space");
+  CHECK_TRUE(strstr(text, "&zoom=17 geo:") != nullptr, "old: exactly one space between the links");
+  CHECK_INT(countSubstr(text, " (fix 6 min old)"), 1, "old: exactly one space before the age note");
+  CHECK_TRUE(text[strlen(text) - 1] != ' ', "old: no trailing space");
+  CHECK_INT(countSubstr(text, lat), 2, "old: latitude appears in both links");
+  CHECK_INT(countSubstr(text, lon), 2, "old: longitude appears in both links");
 
   // None: no text.
   SharePosDecision none = sharePosDecide(false, 0.0, 0.0, 0, 0);
-  sharePosText(none, text, sizeof(text));
+  n = sharePosText(none, text, sizeof(text));
   CHECK_STR(text, "", "none text");
+  CHECK_INT(n, 0, "none sharePosText return");
 }
 
 // --------------------------------------------------------------------- 4. longest case + budgets
@@ -316,24 +388,66 @@ static void testLongestFitsBothBudgets() {
   // 23 h 59 min is the longest age wording; -89.99999, -179.99999 the longest coordinate pair.
   const uint32_t ageMs = (23u * 3600u + 59u * 60u) * 1000u;
   SharePosDecision d = sharePosDecide(false, -89.99999, -179.99999, 1000, 1000 + ageMs);
-  char text[96];
-  sharePosText(d, text, sizeof(text));
-  CHECK_STR(text, "\xF0\x9F\x93\x8D -89.99999, -179.99999 (fix 23 h 59 min old)", "longest text");
+  char text[160];
+  const int ret = sharePosText(d, text, sizeof(text));
+  CHECK_STR(text,
+            "\xF0\x9F\x93\x8D https://osm.org/?mlat=-89.99999&mlon=-179.99999&zoom=17 "
+            "geo:-89.99999,-179.99999 (fix 23 h 59 min old)",
+            "longest text");
   const int len = (int)strlen(text);
-
-  CHECK_AT_MOST(len, kMeshDmTextMax, "longest text vs DM budget (kMeshDmTextMax)");
-  CHECK_AT_MOST(len, composeAllowance(false, nullptr, "OM Lite"),
-                "longest text vs channel budget (our name, no reply mention)");
+  CHECK_INT(ret, len, "longest sharePosText return");
+  CHECK_TRUE(singleSpacesOnly(text), "longest: one space between pieces, no trailing space");
+  CHECK_TRUE(strstr(text, "&zoom=17 geo:") != nullptr, "longest: exactly one space between the links");
   char maxName[32];
   memset(maxName, 'n', 31);
   maxName[31] = 0;
-  CHECK_AT_MOST(len, composeAllowance(false, nullptr, maxName),
-                "longest text vs channel budget with a 31-byte own name");
+  const int dmBudget = kMeshDmTextMax;
+  const int chanBudget = composeAllowance(false, nullptr, "OM Lite");
+  const int nameBudget = composeAllowance(false, nullptr, maxName);
+  printf("share text longest case: %d bytes (DM budget %d, channel budget %d, 31-byte own name %d)\n",
+         len, dmBudget, chanBudget, nameBudget);
+
+  CHECK_AT_MOST(len, dmBudget, "longest text vs DM budget (kMeshDmTextMax)");
+  CHECK_AT_MOST(len, chanBudget, "longest text vs channel budget (our name, no reply mention)");
+  CHECK_AT_MOST(len, nameBudget, "longest text vs channel budget with a 31-byte own name");
   CHECK_TRUE(sharePosFits(text, true, "OM Lite"), "sharePosFits DM");
   CHECK_TRUE(sharePosFits(text, false, "OM Lite"), "sharePosFits channel");
   CHECK_INT(sharePosBudget(true, "OM Lite"), kMeshDmTextMax, "sharePosBudget DM");
   CHECK_INT(sharePosBudget(false, "OM Lite"), composeAllowance(false, nullptr, "OM Lite"),
             "sharePosBudget channel");
+
+  // Four identical coordinate copies in the longest case too (two per link, same strings).
+  char lat[24];
+  char lon[24];
+  sharePosCoordText(-89.99999, lat, sizeof(lat));
+  sharePosCoordText(-179.99999, lon, sizeof(lon));
+  CHECK_INT(countSubstr(text, lat), 2, "longest: latitude appears in both links");
+  CHECK_INT(countSubstr(text, lon), 2, "longest: longitude appears in both links");
+
+  // Truncation detection: snprintf's would-be length vs the buffer.
+  char exact[120];
+  const int exactRet = sharePosText(d, exact, (size_t)(len + 1));
+  CHECK_TRUE(exactRet == len && (int)strlen(exact) == len, "len+1 buffer: no truncation");
+  char small[96];
+  const int smallRet = sharePosText(d, small, sizeof(small));
+  CHECK_TRUE(smallRet >= (int)sizeof(small), "96-byte buffer: return >= cap detects truncation");
+  CHECK_INT((int)strlen(small), (int)sizeof(small) - 1, "96-byte buffer is cut to cap-1 bytes");
+
+  // The shell's real send buffer (main.cpp sharePositionSendNow) must hold the longest text with
+  // margin AND sharePosText must return < cap there (no truncation).
+  const std::string mainSrc = codeOnly(readFile("../../src/main.cpp"));
+  const std::string shareBlock = block(mainSrc, "static om::ui::SharePosDecision sharePosNow()",
+                                       "static void handleChatTap(");
+  int msgCap = 0;
+  const size_t at = shareBlock.find("char msg[");
+  if (at != std::string::npos) sscanf(shareBlock.c_str() + at, "char msg[%d]", &msgCap);
+  CHECK_AT_LEAST(msgCap, len + 1 + 16,
+                 "main.cpp msg buffer holds the longest text + terminator with margin");
+  std::vector<char> sendBuf((size_t)(msgCap > 0 ? msgCap : 1), 0);
+  const int sendRet = sharePosText(d, sendBuf.data(), sendBuf.size());
+  CHECK_INT(sendRet, len, "sharePosText return in main.cpp's msg buffer");
+  CHECK_TRUE(sendRet < msgCap, "sharePosText does not truncate at main.cpp's msg buffer size");
+  CHECK_INT((int)strlen(sendBuf.data()), len, "main.cpp msg buffer text is complete");
 }
 
 // ------------------------------------------------------------------------------------- 5. question

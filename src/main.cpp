@@ -1530,7 +1530,9 @@ static om::ui::SharePosResult sharePositionSendNow() {
     Serial.println("[chat] position share refused: no fix");
     return om::ui::SharePosResult::NoFix;
   }
-  char msg[96];
+  // S546 round P2: the longest text (pin + both links + 23 h 59 min age) is 107 bytes; 160 leaves
+  // room for the terminator and future link changes (test_s546_share proves it never truncates).
+  char msg[160];
   om::ui::sharePosText(d, msg, sizeof(msg));
   const bool dm = chatThread(g_chatSel) >= 0;
   const int allow = om::ui::sharePosBudget(dm, om::meshNodeName());

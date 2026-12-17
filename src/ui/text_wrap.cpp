@@ -9,6 +9,21 @@ namespace om {
 namespace ui {
 namespace {
 
+// S546 round W: the final guard at wrapText's single line writer. A negative len is a wrap defect,
+// not a drawable range: clamp it to 0 and count it instead of letting it reach a caller silently.
+int s_negativeLenCount = 0;
+int s_lastNegativeLen = 0;
+
+void writeLine(WrapLine* lines, int at, int start, int len) {
+  if (len < 0) {
+    ++s_negativeLenCount;
+    s_lastNegativeLen = len;
+    len = 0;
+  }
+  lines[at].start = (int16_t)start;
+  lines[at].len = (int16_t)len;
+}
+
 // Bytes of one sequence from a lead byte, or 1 when it cannot start one.
 int seqLen(uint8_t lead) {
   if (lead < 0x80) return 1;
@@ -21,6 +36,9 @@ int seqLen(uint8_t lead) {
 }  // namespace
 
 int utf8SeqLen(uint8_t lead) { return seqLen(lead); }
+
+int wrapNegativeLenCount() { return s_negativeLenCount; }
+int wrapLastNegativeLen() { return s_lastNegativeLen; }
 
 uint32_t utf8Decode(const char* s, int* i) {
   if (s == nullptr || i == nullptr) return kUtf8Invalid;
@@ -139,8 +157,7 @@ int wrapText(const char* text, MeasureFn measure, void* ctx, int firstW, int nex
   int lineStart = i;
   int lineEnd = i;
   if (text[i] == 0) {
-    lines[0].start = 0;
-    lines[0].len = 0;
+    writeLine(lines, 0, 0, 0);
     return 1;
   }
 
@@ -163,12 +180,14 @@ int wrapText(const char* text, MeasureFn measure, void* ctx, int firstW, int nex
 
     if (!lineEmpty) {
       // The word does not fit after what is already on this line: close the line and retry the word
-      // on the next one, where it starts as an empty line.
-      lines[n].start = (int16_t)lineStart;
-      lines[n].len = (int16_t)(lineEnd - lineStart);
+      // on the next one, where it starts as an empty line. S546 round W: lineEnd MUST move to i
+      // too; without it the retried word still looked "not empty" (lineEnd < lineStart) and every
+      // pass wrote the same negative len until maxLines.
+      writeLine(lines, n, lineStart, lineEnd - lineStart);
       if (++n >= maxLines) return n;
       width = nextW;
       lineStart = i;
+      lineEnd = i;
       continue;
     }
 
@@ -189,8 +208,7 @@ int wrapText(const char* text, MeasureFn measure, void* ctx, int firstW, int nex
       fit = at > wordEnd ? wordEnd : at;          // one character per line at worst
       if (fit <= lineStart) fit = lineStart + 1;
     }
-    lines[n].start = (int16_t)lineStart;
-    lines[n].len = (int16_t)(fit - lineStart);
+    writeLine(lines, n, lineStart, fit - lineStart);
     if (++n >= maxLines) return n;
     width = nextW;
     lineStart = fit;
@@ -201,8 +219,7 @@ int wrapText(const char* text, MeasureFn measure, void* ctx, int firstW, int nex
   // A split that ended exactly on the last character of the last word leaves nothing behind: no
   // empty line is appended after it.
   if (lineEnd > lineStart) {
-    lines[n].start = (int16_t)lineStart;
-    lines[n].len = (int16_t)(lineEnd - lineStart);
+    writeLine(lines, n, lineStart, lineEnd - lineStart);
     return n + 1;
   }
   return n > 0 ? n : 1;

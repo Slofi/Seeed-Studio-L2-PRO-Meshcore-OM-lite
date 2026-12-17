@@ -393,6 +393,10 @@ void msgSpans(const Rect& band, const int16_t* heights, int n, int scroll, int16
 // The message under py, or -1. Only the visible part of a block counts, so a tap under the chips row
 // or the header cannot hit a message hidden behind it.
 int msgAt(const Rect& band, const int16_t* heights, int n, int scroll, int py);
+// S546 round W: a rectangle clipped to the message band. The draw loop skips with it and the
+// pressed target for a message (or its sender name) is exactly this intersection, so a block taller
+// than the band (kMaxWrapLines lines + the DM status line) never paints or tints outside g.msgs.
+Rect msgClipToBand(const Rect& band, const Rect& r);
 
 // --- keys ---------------------------------------------------------------------------------------
 // Split one row into keys by weight so they tile it exactly: the last key takes the rounding

@@ -640,6 +640,15 @@ int msgAt(const Rect& band, const int16_t* heights, int n, int scroll, int py) {
   return -1;
 }
 
+// S546 round W: clip one rectangle to the message band. The draw loop tests emptiness with it and
+// the pressed target is exactly this rect (X3: pressed == hit), so a block TALLER than the band
+// (kMaxWrapLines lines + the DM status line) never paints or tints the header, compose line or tab
+// bar. `Rect::intersect` keeps x/w when the block spans the band vertically.
+Rect msgClipToBand(const Rect& band, const Rect& r) {
+  if (band.empty() || r.empty()) return Rect{};
+  return r.intersect(band);
+}
+
 int rowKeyRects(const Rect& row, const uint8_t* units, int n, int gap, Rect* out) {
   if (units == nullptr || out == nullptr || n <= 0) return 0;
   int total = 0;

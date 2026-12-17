@@ -258,10 +258,11 @@ void drawMessages(lgfx::LovyanGFX* d, const ChatView& v, const ChatLayout& g) {
   int16_t tops[kChatViewMsgs];
   const int n = chatMsgHeights(v, heights, kChatViewMsgs);
   msgSpans(g.msgs, heights, n, v.scroll, tops);
+  // S546 round W: the clip is the band itself; a tall block (up to kMaxWrapLines + the DM status
+  // line) is taller than the band and its off-band lines are painted only through this clip.
   d->setClipRect(g.msgs.x, g.msgs.y, g.msgs.w, g.msgs.h);
   for (int i = 0; i < n; ++i) {
-    if (tops[i] >= g.msgs.bottom()) continue;
-    if (tops[i] + heights[i] <= g.msgs.y) continue;
+    if (msgClipToBand(g.msgs, Rect{g.msgs.x, tops[i], g.msgs.w, heights[i]}).empty()) continue;
     drawMessage(d, v, v.msgs[i], g.msgs, tops[i]);
   }
   d->clearClipRect();
@@ -1044,7 +1045,9 @@ PressTarget chatPressTarget(const ChatView& v, int x, int y) {
         Rect name;
         if (chatSenderNameRect(v, h.index, &name)) {
           t.kind = PressKind::Button;
-          t.rect = name;
+          // S546 round W: the name line is on the block's first line, which can sit partly above
+          // the band; the pressed rect is clipped to the band like the message block below.
+          t.rect = msgClipToBand(g.msgs, name);
         }
         return t;
       }
@@ -1054,7 +1057,9 @@ PressTarget chatPressTarget(const ChatView& v, int x, int y) {
       if (h.index < 0 || h.index >= n) return t;
       msgSpans(g.msgs, heights, n, v.scroll, tops);
       t.kind = PressKind::Row;
-      t.rect = Rect{g.msgs.x, tops[h.index], g.msgs.w, heights[h.index]};
+      // S546 round W: the block's full height can exceed the band; the pressed look is only its
+      // visible part inside g.msgs (the same rect the message hit test can answer).
+      t.rect = msgClipToBand(g.msgs, Rect{g.msgs.x, tops[h.index], g.msgs.w, heights[h.index]});
       return t;
     }
 

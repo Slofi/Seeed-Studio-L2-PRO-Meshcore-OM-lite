@@ -85,6 +85,13 @@ constexpr int kMaxWrapLines = 24;
 int wrapText(const char* text, MeasureFn measure, void* ctx, int firstW, int nextW,
              WrapLine* lines, int maxLines);
 
+// S546 round W: a WrapLine's len must never be negative. wrapText writes every line through one
+// guarded writer: a negative length is clamped to 0 and counted (never silently handed to a
+// caller, never drawn as a negative range). These accessors let the host test prove the count
+// stayed 0 and name the raw value if a defect ever fires the guard.
+int wrapNegativeLenCount();
+int wrapLastNegativeLen();
+
 // Byte offset just past the last byte that was wrapped. Less than strlen(text) when maxLines cut it.
 int wrapConsumed(const char* text, const WrapLine* lines, int count);
 

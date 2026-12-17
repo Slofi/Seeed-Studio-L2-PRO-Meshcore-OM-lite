@@ -115,7 +115,8 @@ BIN78="$(mktemp /tmp/om-lite-s542x2.XXXXXX)"
 BIN79="$(mktemp /tmp/om-lite-s542x3.XXXXXX)"
 BIN80="$(mktemp /tmp/om-lite-s542x4.XXXXXX)"
 BIN81="$(mktemp /tmp/om-lite-s546share.XXXXXX)"
-trap 'rm -f "$BIN" "$BIN2" "$BIN3" "$BIN4" "$BIN5" "$BIN6" "$BIN7" "$BIN8" "$BIN9" "$BIN10" "$BIN11" "$BIN12" "$BIN13" "$BIN14" "$BIN15" "$BIN16" "$BIN17" "$BIN18" "$BIN19" "$BIN20" "$BIN21" "$BIN22" "$BIN23" "$BIN24" "$BIN25" "$BIN26" "$BIN27" "$BIN28" "$BIN29" "$BIN30" "$BIN31" "$BIN32" "$BIN33" "$BIN34" "$BIN35" "$BIN36" "$BIN37" "$BIN38" "$BIN39" "$BIN40" "$BIN41" "$BIN42" "$BIN43" "$BIN44" "$BIN45" "$BIN46" "$BIN47" "$BIN48" "$BIN49" "$BIN50" "$BIN51" "$BIN52" "$BIN53" "$BIN54" "$BIN55" "$BIN56" "$BIN57" "$BIN58" "$BIN59" "$BIN60" "$BIN61" "$BIN62" "$BIN63" "$BIN64" "$BIN65" "$BIN66" "$BIN67" "$BIN68" "$BIN69" "$BIN70" "$BIN71" "$BIN72" "$BIN73" "$BIN74" "$BIN75" "$BIN75R" "$BIN75D" "$BIN75S" "$BIN75T" "$BIN75K" "$BIN75Q" "$BIN76" "$BIN77" "$BIN78" "$BIN79" "$BIN80" "$BIN81"' EXIT
+BIN82="$(mktemp /tmp/om-lite-s546wrap.XXXXXX)"
+trap 'rm -f "$BIN" "$BIN2" "$BIN3" "$BIN4" "$BIN5" "$BIN6" "$BIN7" "$BIN8" "$BIN9" "$BIN10" "$BIN11" "$BIN12" "$BIN13" "$BIN14" "$BIN15" "$BIN16" "$BIN17" "$BIN18" "$BIN19" "$BIN20" "$BIN21" "$BIN22" "$BIN23" "$BIN24" "$BIN25" "$BIN26" "$BIN27" "$BIN28" "$BIN29" "$BIN30" "$BIN31" "$BIN32" "$BIN33" "$BIN34" "$BIN35" "$BIN36" "$BIN37" "$BIN38" "$BIN39" "$BIN40" "$BIN41" "$BIN42" "$BIN43" "$BIN44" "$BIN45" "$BIN46" "$BIN47" "$BIN48" "$BIN49" "$BIN50" "$BIN51" "$BIN52" "$BIN53" "$BIN54" "$BIN55" "$BIN56" "$BIN57" "$BIN58" "$BIN59" "$BIN60" "$BIN61" "$BIN62" "$BIN63" "$BIN64" "$BIN65" "$BIN66" "$BIN67" "$BIN68" "$BIN69" "$BIN70" "$BIN71" "$BIN72" "$BIN73" "$BIN74" "$BIN75" "$BIN75R" "$BIN75D" "$BIN75S" "$BIN75T" "$BIN75K" "$BIN75Q" "$BIN76" "$BIN77" "$BIN78" "$BIN79" "$BIN80" "$BIN81" "$BIN82"' EXIT
 g++ -std=c++17 -Wall -Wextra -Werror -O2 -I ../../src test_layout.cpp -o "$BIN"
 "$BIN"
 # Migration (EST-340): identity bytes, the 16-byte -> 32-byte channel secret mapping, the
@@ -891,3 +892,13 @@ g++ -std=c++17 -Wall -Wextra -Werror -O2 -I ../../src test_s546_share.cpp \
   ../../src/ui/chat_layout.cpp ../../src/usb_cmd_logic.cpp ../../src/sound_synth.cpp \
   -o "$BIN81"
 "$BIN81"
+
+# S546 round W: the word wrapper's negative-length line. The exact position text with 7 px per byte
+# / 14 per emoji, long words before/after/alone/two in a row, an emoji then a long word (the real
+# case), in-order coverage with only collapsed spaces skipped, the negative-len guard count, the
+# notice-panel caller, and the chat's tall block (24 lines + DM status) clipped to g.msgs for the
+# draw skip and the pressed rect. Source checks prove screen_chat's band clip and both pressed clips.
+g++ -std=c++17 -Wall -Wextra -Werror -O2 -I ../../src test_s546_wrap.cpp \
+  ../../src/ui/chat_layout.cpp ../../src/ui/text_wrap.cpp ../../src/ui/notice_panel.cpp \
+  -o "$BIN82"
+"$BIN82"

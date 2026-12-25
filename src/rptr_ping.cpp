@@ -540,10 +540,14 @@ void pingClockInfo(uint32_t repeaterClock, uint32_t ourEpoch, bool ourClockPlaus
 const char* pingHonestResult(const PingResult& r) {
   if (r.loginOk) return "";
   if (!r.finished) return "";
-  if (r.anyAnswered) return r.hasSavedPassword ? kPingNoAnswerSaved : kPingNoAnswerReachable;
+  // S556 P3-7: the sentence follows the password actually tried, never an old saved record.
+  const char* login_no_answer = kPingNoAnswerNothing;
+  if (r.passwordSource == PingPasswordSource::Saved) login_no_answer = kPingNoAnswerSaved;
+  else if (r.passwordSource == PingPasswordSource::Typed) login_no_answer = kPingNoAnswerTyped;
+  else if (r.anyAnswered) login_no_answer = kPingNoAnswerReachable;
+  if (r.anyAnswered) return login_no_answer;
   if (r.anonOwnerRateLimited || r.anonRegionsRateLimited) return kPingRateLimited;
-  if (r.hasSavedPassword) return kPingNoAnswerSaved;
-  return kPingNoAnswerNothing;
+  return login_no_answer;
 }
 
 bool pingPasswordProminent(const PingResult& r) {
@@ -617,14 +621,53 @@ void AnonBudget::noteSent(const uint8_t key[kPubKeyBytes], uint32_t nowMs) {
     memcpy(e.key, key, kPubKeyBytes);
   }
   uint32_t live[kAnonMaxRequests];
-  int n = pruneStamps(e, nowMs, live);
-  if (n >= kAnonMaxRequests) {
-    for (int i = 1; i < n; ++i) live[i - 1] = live[i];
-    n = kAnonMaxRequests - 1;
-  }
+  const int n = pruneStamps(e, nowMs, live);
+  // S556 P3-6: only an allowed send spends a slot. A call made when the 4-per-180-s budget is
+  // already full is ignored instead of dropping the oldest stamp and sliding the local window past
+  // the repeater's own; the caller also checks canSend() before transmitting.
+  if (n >= kAnonMaxRequests) return;
   memcpy(e.stamps, live, (size_t)n * sizeof(uint32_t));
-  e.stamps[n++] = nowMs;
-  e.count = (uint8_t)n;
+  e.stamps[n] = nowMs;
+  e.count = (uint8_t)(n + 1);
+}
+
+// S556 P3-2: remember when each repeater's last login went out and its real wait. The record is
+// shared by the Ping and RPTR Manage and survives a Ping cancel/start.
+void PingLoginHistory::noteSent(const uint8_t key[kPubKeyBytes], uint32_t nowMs, uint32_t waitMs) {
+  if (key == nullptr || waitMs == 0) return;
+  int match = -1, free_slot = -1, oldest = 0;
+  for (int i = 0; i < kPingLoginHistoryKeys; ++i) {
+    Entry& e = entries[i];
+    if (!e.used) {
+      if (free_slot < 0) free_slot = i;
+      continue;
+    }
+    if (memcmp(e.key, key, kPubKeyBytes) == 0) {
+      match = i;
+      break;
+    }
+    if ((int32_t)(e.sentMs - entries[oldest].sentMs) < 0) oldest = i;
+  }
+  const int idx = match >= 0 ? match : (free_slot >= 0 ? free_slot : oldest);
+  Entry& e = entries[idx];
+  memcpy(e.key, key, kPubKeyBytes);
+  e.sentMs = nowMs;
+  e.waitMs = waitMs;
+  e.used = true;
+}
+
+bool PingLoginHistory::holdAt(const uint8_t key[kPubKeyBytes], uint32_t nowMs,
+                              uint32_t* untilMs) const {
+  if (key == nullptr) return false;
+  for (int i = 0; i < kPingLoginHistoryKeys; ++i) {
+    const Entry& e = entries[i];
+    if (!e.used || memcmp(e.key, key, kPubKeyBytes) != 0) continue;
+    const uint32_t until = e.sentMs + e.waitMs;
+    if ((int32_t)(until - nowMs) <= 0) return false;
+    if (untilMs != nullptr) *untilMs = until;
+    return true;
+  }
+  return false;
 }
 
 // ------------------------------------------------------------------------------------------ machine
@@ -646,11 +689,17 @@ void PingMachine::reset() {
   direct_hash_bytes_ = 2;
   cancelled_step_ = PingStep::Idle;
   cancelled_tag_ = 0;
+  cancelled_deadline_ms_ = 0;
   attempt_sent_ms_ = 0;
+  login_held_ = false;
+  login_hold_until_ = 0;
+  // own_history_ and last_trace_tag_ deliberately survive a start(): an old untagged LOGIN_OK or
+  // a late TRACE reply from the previous Ping must never be credited to the new one.
 }
 
-bool PingMachine::start(const PingConfig& cfg, uint32_t nowMs) {
+bool PingMachine::start(const PingConfig& cfg, uint32_t nowMs, PingLoginHistory* sharedHistory) {
   reset();
+  shared_history_ = sharedHistory;
   r_.startedMs = nowMs;
   r_.active = true;
   memcpy(r_.key, cfg.key, sizeof(r_.key));
@@ -675,6 +724,13 @@ bool PingMachine::start(const PingConfig& cfg, uint32_t nowMs) {
     r_.routeLen = 0xFF;
   }
   login_flood_ = (route_len_ == 0xFF);
+  // S556 P3-2: a restarted Ping (or one to the same repeater inside the earlier login's wait)
+  // keeps its Login step in Send until the earlier login could no longer be the one answering.
+  PingLoginHistory& hist = shared_history_ != nullptr ? *shared_history_ : own_history_;
+  if (hist.holdAt(r_.key, nowMs, &login_hold_until_)) {
+    login_held_ = true;
+    r_.waitEarlierLogin = true;
+  }
   enterStep(PingStep::Login, nowMs);
   return true;
 }
@@ -768,12 +824,27 @@ bool PingMachine::prepareTrace(uint32_t nowMs) {
   return true;
 }
 
-void PingMachine::noteSent(uint32_t tag, uint32_t nowMs) {
+void PingMachine::noteSent(uint32_t tag, uint32_t nowMs, uint32_t waitMs) {
   if (ph_ != PingPhase::Send) return;
+  // S556 P3-2: never accept a Login send while the earlier login's answer window is still open.
+  if (st_ == PingStep::Login && heldForEarlierLogin(nowMs)) return;
+  const uint32_t step_wait =
+      (st_ == PingStep::Trace && plan_ready_) ? plan_.timeoutMs
+      : (waitMs > 0 ? waitMs : kPingStepTimeoutMs);
   expected_tag_ = tag;
-  if (st_ == PingStep::Login) r_.loginTried = true;
-  else if (st_ == PingStep::Status) r_.statusTried = true;
-  else if (st_ == PingStep::Telemetry) r_.telemetryTried = true;
+  if (st_ == PingStep::Login) {
+    r_.loginTried = true;
+    PingLoginHistory& hist = shared_history_ != nullptr ? *shared_history_ : own_history_;
+    hist.noteSent(r_.key, nowMs, step_wait);
+    login_held_ = false;
+    login_hold_until_ = 0;
+    r_.waitEarlierLogin = false;
+  } else if (st_ == PingStep::Status) {
+    r_.statusTried = true;
+    // S556 P3-8: snapshot the route this Status request actually uses.
+    r_.statusRouteKnown = route_len_ != 0xFF;
+    r_.statusHops = r_.statusRouteKnown ? (uint8_t)(route_len_ & 63) : 0;
+  } else if (st_ == PingStep::Telemetry) r_.telemetryTried = true;
   else if (st_ == PingStep::Neighbours) r_.neighboursTried = true;
   else if (st_ == PingStep::OwnerInfo) r_.ownerInfoTried = true;
   else if (st_ == PingStep::AnonOwner) r_.anonOwnerTried = true;
@@ -783,15 +854,48 @@ void PingMachine::noteSent(uint32_t tag, uint32_t nowMs) {
     r_.traceTag = tag;
   }
   attempt_sent_ms_ = nowMs;
-  deadline_ms_ = nowMs + ((st_ == PingStep::Trace && plan_ready_) ? plan_.timeoutMs : kPingStepTimeoutMs);
+  deadline_ms_ = nowMs + step_wait;
   ph_ = PingPhase::Wait;
   ++r_.packets;
 }
 
+bool PingMachine::heldForEarlierLogin(uint32_t nowMs) {
+  if (ph_ != PingPhase::Send || st_ != PingStep::Login) {
+    r_.waitEarlierLogin = false;
+    login_held_ = false;
+    login_hold_until_ = 0;
+    return false;
+  }
+  if (!login_held_) {
+    r_.waitEarlierLogin = false;
+    return false;
+  }
+  if ((int32_t)(nowMs - login_hold_until_) >= 0) {
+    login_held_ = false;
+    login_hold_until_ = 0;
+    r_.waitEarlierLogin = false;
+    return false;
+  }
+  r_.waitEarlierLogin = true;
+  return true;
+}
+
+bool PingMachine::traceTagOwned(uint32_t tag, uint32_t nowMs) const {
+  if (tag == 0) return false;
+  if (waiting() && st_ == PingStep::Trace && expected_tag_ == tag) return true;
+  if (ph_ == PingPhase::Cancelled && cancelledMatches(false, tag, nowMs)) return true;
+  if (last_trace_tag_ != 0 && tag == last_trace_tag_) return true;
+  return false;
+}
+
 void PingMachine::noteSendFailed(uint32_t nowMs) {
   if (ph_ != PingPhase::Send) return;
-  if (st_ == PingStep::Login) r_.loginTried = true;
-  else if (st_ == PingStep::Status) r_.statusTried = true;
+  if (st_ == PingStep::Login) {
+    r_.loginTried = true;
+    login_held_ = false;
+    login_hold_until_ = 0;
+    r_.waitEarlierLogin = false;
+  } else if (st_ == PingStep::Status) r_.statusTried = true;
   else if (st_ == PingStep::Telemetry) r_.telemetryTried = true;
   else if (st_ == PingStep::Neighbours) r_.neighboursTried = true;
   else if (st_ == PingStep::OwnerInfo) r_.ownerInfoTried = true;
@@ -808,6 +912,8 @@ uint32_t PingMachine::ourEpochAt(uint32_t nowMs) const {
 
 bool PingMachine::onLoginReply(const LoginAnswer& a, int signalSnr4, bool haveSignal, uint32_t nowMs) {
   if (ph_ != PingPhase::Wait || st_ != PingStep::Login) return false;
+  // S556 P3-2: a reply can only answer a login this Ping actually sent, never an earlier one.
+  if (login_held_) return false;
   r_.loginAnswered = true;
   r_.loginOk = a.ok;
   r_.loginAdmin = a.admin;
@@ -927,6 +1033,7 @@ bool PingMachine::onAnonRateLimited(uint32_t waitSec, uint32_t nowMs) {
 
 bool PingMachine::onTraceReply(const PingTrace& tr, uint32_t nowMs) {
   if (ph_ != PingPhase::Wait || st_ != PingStep::Trace) return false;
+  last_trace_tag_ = expected_tag_;
   r_.traceTried = true;
   r_.traceAnswered = tr.valid;
   if (tr.valid) {
@@ -967,6 +1074,7 @@ bool PingMachine::onTimeout(uint32_t nowMs) {
     advance(nowMs);
     return false;
   }
+  if (st_ == PingStep::Trace) last_trace_tag_ = expected_tag_;   // S556 P3-4: a late copy is dropped
   advance(nowMs);
   return false;
 }
@@ -1036,21 +1144,32 @@ void PingMachine::finish(uint32_t nowMs) {
   r_.stepTotal = started_count_;
   r_.passwordNotSavedNoAnswer =
       pingPasswordNotSavedNoAnswer(r_.passwordSource, r_.loginOk, r_.loginAnswered);
+  r_.waitEarlierLogin = false;
+  login_held_ = false;
+  login_hold_until_ = 0;
 }
 
 void PingMachine::cancel(uint32_t nowMs) {
   if (!running()) return;
   cancelled_step_ = (ph_ == PingPhase::Wait) ? st_ : PingStep::Idle;
   cancelled_tag_ = (ph_ == PingPhase::Wait) ? expected_tag_ : 0;
+  // S556 P3-3: the cancelled reply drain ends at the cancelled step's own deadline. A reply that
+  // arrives after that deadline is no longer this Ping's.
+  cancelled_deadline_ms_ = (ph_ == PingPhase::Wait) ? deadline_ms_ : 0;
+  if (cancelled_step_ == PingStep::Trace) last_trace_tag_ = cancelled_tag_;
   r_.active = false;
   r_.cancelled = true;
   r_.finished = true;
   r_.elapsedMs = nowMs >= r_.startedMs ? nowMs - r_.startedMs : 0;
+  r_.waitEarlierLogin = false;
+  login_held_ = false;
+  login_hold_until_ = 0;
   ph_ = PingPhase::Cancelled;
 }
 
-bool PingMachine::cancelledMatches(bool is_login, uint32_t tag) const {
+bool PingMachine::cancelledMatches(bool is_login, uint32_t tag, uint32_t nowMs) const {
   if (ph_ != PingPhase::Cancelled || cancelled_step_ == PingStep::Idle) return false;
+  if (cancelled_deadline_ms_ == 0 || (int32_t)(nowMs - cancelled_deadline_ms_) >= 0) return false;
   if (cancelled_step_ == PingStep::Login) return is_login;
   return !is_login && tag == cancelled_tag_;
 }
@@ -1083,10 +1202,15 @@ void emitPingRows(const PingResult& r, F&& add) {
 
   // 0. Top line: progress while running, or the honest result when finished.
   if (r.active) {
-    char label[96];
-    snprintf(label, sizeof(label), "step %u/%u: %s...", (unsigned)r.stepIndex, (unsigned)r.stepTotal,
-             r.stepText[0] ? r.stepText : "ping");
-    addRow(label, "", false);
+    if (r.waitEarlierLogin) {
+      // S556 P3-2: the Login step stays unsent until the earlier login's window is over.
+      addRow(kPingWaitingEarlierLogin, "", false);
+    } else {
+      char label[96];
+      snprintf(label, sizeof(label), "step %u/%u: %s...", (unsigned)r.stepIndex, (unsigned)r.stepTotal,
+               r.stepText[0] ? r.stepText : "ping");
+      addRow(label, "", false);
+    }
   } else if (r.finished && !r.cancelled) {
     if (r.loginOk) {
       char val[64];
@@ -1152,8 +1276,9 @@ void emitPingRows(const PingResult& r, F&& add) {
       uptimeText(up, sizeof(up), r.status.uptimeSec);
       addRow("Uptime", up, false);
       // SNR both ways ONLY for a direct neighbour (0 hops): the repeater's last_snr is how it heard
-      // us, our reply's SNR is how we heard it.
-      const bool direct = r.initialRouteKnown && r.initialHops == 0;
+      // us, our reply's SNR is how we heard it. S556 P3-8: decide from the route the Status request
+      // actually used (a flood login can teach the direct route before Status is sent).
+      const bool direct = r.statusRouteKnown && r.statusHops == 0;
       if (direct) {
         char snr[32];
         snrBothText(snr, sizeof(snr), true, (int8_t)r.status.lastSnr4, r.statusHaveOurSnr,

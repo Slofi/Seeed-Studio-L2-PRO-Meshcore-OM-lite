@@ -168,6 +168,13 @@ def classify(orig_stmt, code_stmt):
         if MASK_MARK in fmt:
             return "tap_masked"
         return "tap_other"
+    if "[touch]" in fmt:
+        # S556 P3-9: the board's one-time touch-clamp diagnostic also carries coordinates.
+        if COORD_FMT.search(fmt):
+            return "touch_coord"
+        if MASK_MARK in fmt:
+            return "touch_masked"
+        return "touch_other"
     if "[kb] ignored code" in fmt:
         if HEX_FMT.search(fmt):
             return "kb_code"
@@ -336,17 +343,19 @@ def check_logs(rel, text):
         kind = classify(orig, cod)
         if kind is not None:
             stmts.append((start, line, orig, kind))
-    counts = {"tap_coord": 0, "tap_masked": 0, "kb_code": 0, "kb_masked": 0}
+    counts = {"tap_coord": 0, "tap_masked": 0, "touch_coord": 0, "touch_masked": 0,
+              "kb_code": 0, "kb_masked": 0}
     for _s, _l, _o, kind in stmts:
         counts[kind] = counts.get(kind, 0) + 1
 
     def body_kinds(open_idx, close_idx):
         return [x[3] for x in stmts if open_idx < x[0] < close_idx]
 
+    mask_for = {"tap_coord": "tap_masked", "touch_coord": "touch_masked", "kb_code": "kb_masked"}
     for start, line, orig, kind in stmts:
-        if kind == "tap_other":
+        if kind in ("tap_other", "touch_other", "kb_other"):
             continue
-        if kind in ("tap_coord", "kb_code"):
+        if kind in mask_for:
             g = guard_for(code, start)
             if g is None or g[0] != "else":
                 problems.append(
@@ -360,14 +369,14 @@ def check_logs(rel, text):
                     f"({cond!r})")
                 continue
             kinds = body_kinds(true_open, true_close)
-            want_mask = "tap_masked" if kind == "tap_coord" else "kb_masked"
+            want_mask = mask_for[kind]
             if want_mask not in kinds:
                 problems.append(
                     f"{rel}:{line}: the masked branch has no {want_mask} line")
             if kind in kinds:
                 problems.append(
                     f"{rel}:{line}: a coordinate/key-code line is inside the masked branch")
-        else:   # tap_masked or kb_masked
+        else:   # tap_masked, touch_masked or kb_masked
             g = guard_for(code, start)
             if g is None or g[0] != "if":
                 problems.append(
@@ -493,6 +502,8 @@ NEGATIVE_CONTROLS = [
                    '  }')),
     ('unguarded CardKB key code',
      guard_snippet('  Serial.printf("[kb] ignored code 0x%02X\\n", (unsigned)x);')),
+    ('unguarded touch coordinate',
+     guard_snippet('  Serial.printf("[touch] raw %u,%u -> %d,%d\\n", rx, ry, cx, cy);')),
 ]
 
 CLEAN_CONTROLS = [
@@ -511,6 +522,11 @@ CLEAN_CONTROLS = [
                   '    Serial.printf("[kb] ignored code (password keyboard) (%lu)\\n", 1ul);\n'
                   '  } else {\n'
                   '    Serial.printf("[kb] ignored code 0x%02X (%lu)\\n", (unsigned)x, 1ul);\n'
+                  '  }'),
+    guard_snippet('  if (om::tapLogMasked()) {\n'
+                  '    Serial.println("[touch] raw point clamped (password keyboard)");\n'
+                  '  } else {\n'
+                  '    Serial.printf("[touch] raw %u,%u -> %d,%d (clamped)\\n", rx, ry, cx, cy);\n'
                   '  }'),
 ]
 
@@ -550,6 +566,8 @@ def main(argv):
 
     total_tap_coords = 0
     total_tap_masked = 0
+    total_touch_coords = 0
+    total_touch_masked = 0
     total_kb_code = 0
     total_kb_masked = 0
     for path in files:
@@ -560,6 +578,8 @@ def main(argv):
             fail(p)
         total_tap_coords += counts.get("tap_coord", 0)
         total_tap_masked += counts.get("tap_masked", 0)
+        total_touch_coords += counts.get("touch_coord", 0)
+        total_touch_masked += counts.get("touch_masked", 0)
         total_kb_code += counts.get("kb_code", 0)
         total_kb_masked += counts.get("kb_masked", 0)
 
@@ -568,6 +588,9 @@ def main(argv):
         fail(f"only {total_tap_coords} coordinate [tap] lines scanned; the matcher is broken")
     if total_tap_masked < 10:
         fail(f"only {total_tap_masked} masked [tap] lines scanned; the matcher is broken")
+    if total_touch_coords < 1 or total_touch_coords != total_touch_masked:
+        fail(f"coordinate [touch] lines: {total_touch_coords} coordinate / {total_touch_masked} "
+             f"masked; the board clamp diagnostic must be masked")
     if total_kb_code != 1 or total_kb_masked != 1:
         fail(f"CardKB ignored-code lines: {total_kb_code} coordinate / {total_kb_masked} masked, "
              f"expected 1 and 1")
@@ -585,7 +608,8 @@ def main(argv):
         print(f"{FAIL} tap-log source check(s) FAILED (root {root})")
         return 1
     print(f"tap-log: {total_tap_coords} coordinate [tap] lines (0 reachable without the mask check), "
-          f"{total_tap_masked} masked pairs, {total_kb_code} CardKB key-code line masked; "
+          f"{total_tap_masked} masked pairs, {total_touch_coords} coordinate [touch] line masked, "
+          f"{total_kb_code} CardKB key-code line masked; "
           f"{len(NEGATIVE_CONTROLS)} negative controls caught")
     return 0
 

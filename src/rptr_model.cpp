@@ -56,6 +56,175 @@ int passwordFilter(const char* src, char* out, size_t cap) {
   return n;
 }
 
+// --------------------------------------------------------------------------------- saved passwords
+namespace {
+bool keyNonZero(const uint8_t* key) {
+  if (key == nullptr) return false;
+  for (int i = 0; i < kPubKeyBytes; ++i) {
+    if (key[i] != 0) return true;
+  }
+  return false;
+}
+bool slotUsed(const RememberedV2& s) {
+  return s.magic == kRememberedMagicV2 && keyNonZero(s.key) && s.name[0] != 0 && s.password[0] != 0;
+}
+}  // namespace
+
+RememberedLoad rememberedParseSlot(const uint8_t* raw, size_t len, RememberedV1* v1, RememberedV2* v2) {
+  if (v1 != nullptr) *v1 = RememberedV1();
+  if (v2 != nullptr) *v2 = RememberedV2();
+  if (raw == nullptr) return RememberedLoad::None;
+  uint32_t magic = 0;
+  memcpy(&magic, raw, sizeof(magic));
+  if (len == sizeof(RememberedV1) && magic == kRememberedMagicV1) {
+    RememberedV1 r;
+    memcpy(&r, raw, sizeof(r));
+    r.name[kNameMax] = 0;
+    r.password[kPasswordMax] = 0;
+    if (r.name[0] == 0 || r.password[0] == 0) return RememberedLoad::None;
+    if (v1 != nullptr) *v1 = r;
+    return RememberedLoad::V1;
+  }
+  if (len == sizeof(RememberedV2) && magic == kRememberedMagicV2) {
+    RememberedV2 r;
+    memcpy(&r, raw, sizeof(r));
+    r.name[kNameMax] = 0;
+    r.password[kPasswordMax] = 0;
+    if (!slotUsed(r)) return RememberedLoad::None;
+    if (v2 != nullptr) *v2 = r;
+    return RememberedLoad::V2;
+  }
+  return RememberedLoad::None;
+}
+
+LegacyKeyResult rememberedLegacyKey(const char* name, const RepeaterNameKey* contacts, int count,
+                                    uint8_t outKey[kPubKeyBytes]) {
+  if (name == nullptr || name[0] == 0) return LegacyKeyResult::None;
+  LegacyKeyMatcher m;
+  for (int i = 0; i < count && contacts != nullptr; ++i) {
+    if (strcmp(contacts[i].name, name) == 0) m.add(contacts[i].key);
+  }
+  return m.result(outKey);
+}
+
+void RememberedBook::clear() {
+  for (int i = 0; i < kRememberedMax; ++i) slots[i] = RememberedV2();
+}
+
+int RememberedBook::findKey(const uint8_t key[kPubKeyBytes]) const {
+  if (!keyNonZero(key)) return -1;
+  for (int i = 0; i < kRememberedMax; ++i) {
+    if (slotUsed(slots[i]) && memcmp(slots[i].key, key, kPubKeyBytes) == 0) return i;
+  }
+  return -1;
+}
+
+bool RememberedBook::hasKey(const uint8_t key[kPubKeyBytes]) const {
+  return findKey(key) >= 0;
+}
+
+bool RememberedBook::passwordForKey(const uint8_t key[kPubKeyBytes], char* out, size_t cap) const {
+  if (out == nullptr || cap == 0) return false;
+  out[0] = 0;
+  const int at = findKey(key);
+  if (at < 0) return false;
+  snprintf(out, cap, "%s", slots[at].password);
+  return out[0] != 0;
+}
+
+bool RememberedBook::remember(const uint8_t key[kPubKeyBytes], const char* name, const char* password,
+                              int* slotOut) {
+  if (!keyNonZero(key) || name == nullptr || name[0] == 0 || password == nullptr || password[0] == 0)
+    return false;
+  int slot = findKey(key);
+  if (slot < 0) {
+    for (int i = 0; i < kRememberedMax; ++i) {
+      if (!slotUsed(slots[i])) {
+        slot = i;
+        break;
+      }
+    }
+  }
+  if (slot < 0) slot = 0;   // all four used: the first slot is replaced (pre-existing rule)
+  RememberedV2 r;
+  r.magic = kRememberedMagicV2;
+  memcpy(r.key, key, kPubKeyBytes);
+  snprintf(r.name, sizeof(r.name), "%s", name);
+  snprintf(r.password, sizeof(r.password), "%s", password);
+  slots[slot] = r;
+  if (slotOut != nullptr) *slotOut = slot;
+  return true;
+}
+
+bool RememberedBook::forget(const uint8_t key[kPubKeyBytes], int* slotOut) {
+  const int at = findKey(key);
+  if (at < 0) return false;
+  slots[at] = RememberedV2();
+  if (slotOut != nullptr) *slotOut = at;
+  return true;
+}
+
+int RememberedBook::count() const {
+  int n = 0;
+  for (int i = 0; i < kRememberedMax; ++i) {
+    if (slotUsed(slots[i])) ++n;
+  }
+  return n;
+}
+
+const char* RememberedBook::nameAt(int i) const {
+  int at = 0;
+  for (int k = 0; k < kRememberedMax; ++k) {
+    if (!slotUsed(slots[k])) continue;
+    if (at == i) return slots[k].name;
+    ++at;
+  }
+  return "";
+}
+
+RememberedLoad RememberedBook::loadRaw(int slot, const uint8_t* raw, size_t len, RememberedV1* v1Out) {
+  RememberedV1 v1;
+  RememberedV2 v2;
+  const RememberedLoad kind = rememberedParseSlot(raw, len, &v1, &v2);
+  if (kind == RememberedLoad::V1) {
+    if (v1Out != nullptr) *v1Out = v1;
+    return RememberedLoad::V1;
+  }
+  if (kind == RememberedLoad::V2 && slot >= 0 && slot < kRememberedMax) {
+    // The NVS slot keeps its own slot number; the key is the identity from here on.
+    slots[slot] = v2;
+  }
+  return kind;
+}
+
+RememberedMigration RememberedBook::migrateLegacyWithKey(int preferredSlot, const RememberedV1& old,
+                                                         const uint8_t key[kPubKeyBytes],
+                                                         bool* wrote) {
+  if (wrote != nullptr) *wrote = false;
+  if (!keyNonZero(key) || old.name[0] == 0 || old.password[0] == 0) return RememberedMigration::None;
+  if (hasKey(key)) return RememberedMigration::AlreadySaved;
+  int slot = -1;
+  if (preferredSlot >= 0 && preferredSlot < kRememberedMax && !slotUsed(slots[preferredSlot]))
+    slot = preferredSlot;
+  if (slot < 0) {
+    for (int i = 0; i < kRememberedMax; ++i) {
+      if (!slotUsed(slots[i])) {
+        slot = i;
+        break;
+      }
+    }
+  }
+  if (slot < 0) return RememberedMigration::Full;
+  RememberedV2 r;
+  r.magic = kRememberedMagicV2;
+  memcpy(r.key, key, kPubKeyBytes);
+  snprintf(r.name, sizeof(r.name), "%s", old.name);
+  snprintf(r.password, sizeof(r.password), "%s", old.password);
+  slots[slot] = r;
+  if (wrote != nullptr) *wrote = true;
+  return RememberedMigration::Migrated;
+}
+
 // ------------------------------------------------------------------------------------------ regions
 // The character rule itself is constexpr in the header (so the keyboard and every host test share
 // it); these are the string forms built on it.

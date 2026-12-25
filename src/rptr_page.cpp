@@ -462,6 +462,12 @@ int buildScreen(const ScreenIn& in, ScreenOut* out) {
           if (a->valid) {
             copyText(regions, sizeof(regions), a->regionCount > 0 ? a->regions : "none");
             clockStampText(clock, sizeof(clock), a->clock);
+          } else if (a->rateLimited) {
+            // S556 P3-6: nothing was transmitted; show the retry time, like the Ping's anon steps.
+            char wait[40];
+            snprintf(wait, sizeof(wait), "rate limited, try again in %u s", (unsigned)a->retrySec);
+            copyText(regions, sizeof(regions), wait);
+            copyText(clock, sizeof(clock), wait);
           } else if (a->asked) {
             copyText(regions, sizeof(regions), "reading...");
             copyText(clock, sizeof(clock), "reading...");

@@ -40,6 +40,11 @@ constexpr uint8_t kDiscoverFilterRepeater = (uint8_t)(1u << ADV_TYPE_REPEATER);
 
 FoundList s_found;
 LoginMachine s_login;
+// S556 P3-2: one shared per-key login history for both the Ping and RPTR Manage, so no two logins
+// to the same repeater are ever on the air together. s_loginRefusal is the plain reason the last
+// rptrLoginStart* refused (shown as the Manage toast, never a password).
+rptr::PingLoginHistory s_loginHistory;
+char s_loginRefusal[64] = "";
 Status s_status;
 uint32_t s_statusSerial = 0;
 uint32_t s_statusTag = 0;
@@ -136,74 +141,97 @@ void queueReply(uint8_t kind, const char* cmd, const char* text, uint32_t nowMs)
 }
 
 // --- the remembered repeaters (NVS) --------------------------------------------------------------
-// Four entries, "e0".."e3", each { char name[32]; char password[16]; }. The password is stored
-// because auto-login needs it; no log line and no USB reply ever prints it.
-constexpr int kRemembered = 4;
-constexpr uint32_t kRememberedMagic = 0x52505431;   // "RPT1"
-struct Remembered {
-  uint32_t magic;
-  char name[kNameMax + 1];
-  char password[kPasswordMax + 1];
-};
-Remembered s_mem[kRemembered];
+// S556 P3-1: four slots "e0".."e3", now { magic "RPT2", key[32], name[32], password[16] }. The
+// password is stored because auto-login needs it; no log line and no USB reply ever prints it.
+// An old firmware's "RPT1" { magic, name[32], password[16] } record is the only other accepted
+// shape; it is migrated only when exactly one repeater contact carries that name.
+RememberedBook s_mem;
 bool s_autoLogin = false;
 Preferences s_prefs;
 bool s_prefsOk = false;
 
-void loadRemembered() {
-  for (int i = 0; i < kRemembered; ++i) {
-    s_mem[i] = Remembered();
-  }
-  if (!s_prefsOk) return;
-  for (int i = 0; i < kRemembered; ++i) {
-    char key[4] = {'e', (char)('0' + i), 0, 0};
-    if (s_prefs.getBytesLength(key) != sizeof(Remembered)) continue;
-    Remembered r;
-    if (s_prefs.getBytes(key, &r, sizeof(r)) != sizeof(r)) continue;
-    if (r.magic != kRememberedMagic || r.name[0] == 0) continue;
-    r.name[kNameMax] = 0;
-    r.password[kPasswordMax] = 0;
-    s_mem[i] = r;
-  }
-  s_autoLogin = s_prefs.getBool("auto", false);
-}
-
 void saveRemembered(int i) {
-  if (!s_prefsOk) return;
+  if (!s_prefsOk || i < 0 || i >= kRememberedMax) return;
   char key[4] = {'e', (char)('0' + i), 0, 0};
-  s_mem[i].magic = kRememberedMagic;
-  s_prefs.putBytes(key, &s_mem[i], sizeof(Remembered));
+  s_prefs.putBytes(key, &s_mem.slots[i], sizeof(RememberedV2));
 }
 
-int findRemembered(const char* name);
-
-// S556: the one save rule shared by RPTR Manage's login and the Ping's typed-password login.
-// Only a non-empty password after LOGIN_OK is stored; the text never reaches a log line.
-void rememberRepeaterPassword(const char* name, const char* password) {
-  if (name == nullptr || name[0] == 0 || password == nullptr || password[0] == 0) return;
-  int slot = findRemembered(name);
-  if (slot < 0) {
-    slot = 0;   // all four used: the first slot is replaced
-    for (int i = 0; i < kRemembered; ++i) {
-      if (s_mem[i].magic != kRememberedMagic) {
-        slot = i;
-        break;
-      }
+// S556 P3-1: count repeater contacts whose name matches each old record's name in one pass over
+// the contact table (no second copy of the table on the stack).
+void migrateLegacyRemembered(const RememberedV1* legacy, const int* legacySlot, int legacyCount) {
+  if (legacyCount <= 0) return;
+  LegacyKeyMatcher matchers[kRememberedMax];
+  const int total = rptrMesh().getTotalContactSlots();
+  for (int idx = MAX_ANON_CONTACTS; idx < total; ++idx) {
+    ContactInfo ci;
+    if (!rptrMesh().getContactByIdx((uint32_t)idx, ci)) continue;
+    if (ci.type != ADV_TYPE_REPEATER || ci.name[0] == 0) continue;
+    for (int j = 0; j < legacyCount; ++j) {
+      if (strcmp(ci.name, legacy[j].name) == 0) matchers[j].add(ci.id.pub_key);
     }
   }
-  s_mem[slot] = Remembered();
-  snprintf(s_mem[slot].name, sizeof(s_mem[slot].name), "%s", name);
-  snprintf(s_mem[slot].password, sizeof(s_mem[slot].password), "%s", password);
-  saveRemembered(slot);
-  Serial.printf("[rptr] remembered (password saved, never printed)\n");
+  int moved = 0, kept = 0;
+  for (int j = 0; j < legacyCount; ++j) {
+    uint8_t key[kPubKeyBytes] = {};
+    const LegacyKeyResult r = matchers[j].result(key);
+    if (r != LegacyKeyResult::Unique) {
+      ++kept;
+      // Never guess: the old record stays in NVS unused until a later save replaces the slot. Log
+      // the contact count only, never the name or the password.
+      Serial.printf("[rptr] saved-password migration: old record kept unused (%d repeater contacts with that name)\n",
+                    matchers[j].matches);
+      continue;
+    }
+    bool wrote = false;
+    const RememberedMigration m = s_mem.migrateLegacyWithKey(legacySlot[j], legacy[j], key, &wrote);
+    if (m == RememberedMigration::Migrated && wrote) {
+      saveRemembered(legacySlot[j]);
+      ++moved;
+    } else if (m == RememberedMigration::Full) {
+      ++kept;
+      Serial.println("[rptr] saved-password migration: old record kept unused (all four slots full)");
+    } else {
+      // Already saved by key: leave the old record untouched; it is never read.
+      ++kept;
+    }
+  }
+  Serial.printf("[rptr] saved-password migration: %d moved to key, %d kept unused\n", moved, kept);
 }
 
-int findRemembered(const char* name) {
-  if (name == nullptr || name[0] == 0) return -1;
-  for (int i = 0; i < kRemembered; ++i) {
-    if (s_mem[i].magic == kRememberedMagic && strcmp(s_mem[i].name, name) == 0) return i;
+void loadRemembered() {
+  s_mem.clear();
+  if (!s_prefsOk) return;
+  RememberedV1 legacy[kRememberedMax];
+  int legacySlot[kRememberedMax] = {};
+  int legacyCount = 0;
+  for (int i = 0; i < kRememberedMax; ++i) {
+    char key[4] = {'e', (char)('0' + i), 0, 0};
+    const size_t len = s_prefs.getBytesLength(key);
+    if (len != sizeof(RememberedV1) && len != sizeof(RememberedV2)) continue;
+    uint8_t raw[sizeof(RememberedV2)] = {};
+    if (s_prefs.getBytes(key, raw, len) != (int)len) continue;
+    RememberedV1 v1;
+    if (s_mem.loadRaw(i, raw, len, &v1) == RememberedLoad::V1 && legacyCount < kRememberedMax) {
+      legacy[legacyCount] = v1;
+      legacySlot[legacyCount] = i;
+      ++legacyCount;
+    }
   }
-  return -1;
+  s_autoLogin = s_prefs.getBool("auto", false);
+  migrateLegacyRemembered(legacy, legacySlot, legacyCount);
+}
+
+// S556 P3-1: the one save rule shared by RPTR Manage's login and the Ping's typed-password login.
+// Only a non-empty password after LOGIN_OK is stored under the repeater's public key; the name is
+// display only and the text never reaches a log line.
+void rememberRepeaterPassword(const uint8_t key[kPubKeyBytes], const char* name,
+                              const char* password) {
+  if (key == nullptr || name == nullptr || name[0] == 0 || password == nullptr || password[0] == 0)
+    return;
+  int slot = -1;
+  if (!s_mem.remember(key, name, password, &slot)) return;
+  saveRemembered(slot);
+  Serial.printf("[rptr] remembered key slot %d (password saved, never printed)\n", slot);
 }
 
 // --- contact lookup ------------------------------------------------------------------------------
@@ -215,6 +243,22 @@ bool findRepeater(const char* name, ContactInfo* out) {
     if (!rptrMesh().getContactByIdx((uint32_t)idx, ci)) continue;
     if (ci.type == ADV_TYPE_NONE || ci.name[0] == 0) continue;
     if (strcmp(ci.name, name) == 0) {
+      *out = ci;
+      return true;
+    }
+  }
+  return false;
+}
+
+// S556 P3-1: the only safe identity for a saved password / Ping target is the 32-byte key.
+bool findRepeaterByKey(const uint8_t key[kPubKeyBytes], ContactInfo* out) {
+  if (key == nullptr || out == nullptr) return false;
+  const int total = rptrMesh().getTotalContactSlots();
+  for (int idx = MAX_ANON_CONTACTS; idx < total; ++idx) {
+    ContactInfo ci;
+    if (!rptrMesh().getContactByIdx((uint32_t)idx, ci)) continue;
+    if (ci.type == ADV_TYPE_NONE || ci.name[0] == 0) continue;
+    if (memcmp(ci.id.pub_key, key, PUB_KEY_SIZE) == 0) {
       *out = ci;
       return true;
     }
@@ -282,8 +326,22 @@ bool regionsStartOne(int idx) {
   if (s_regionsPending || idx < 0 || idx >= s_found.count) return false;
   if (!meshLinkReady()) return false;
   if (s_login.busy() || s_login.loggedIn()) return false;   // the answer must not be mistaken for a login
-  const Found& f = s_found.rows[idx];
+  Found& f = s_found.rows[idx];
   if (f.keyLen < kPubKeyBytes || f.hops != 0) return false;
+  // S556 P3-6: check the shared 4-per-180-s budget BEFORE transmitting. When refused, nothing goes
+  // on the air and no slot is recorded; the page shows the retry time.
+  uint32_t retry = 0;
+  const uint32_t now = millis();
+  if (!s_pingAnonBudget.canSend(f.key, now, &retry)) {
+    f.regionsRateLimited = true;
+    f.regionsRetrySec = retry;
+    ++s_found.serial;
+    char hex[16];
+    hexPrefix(f.prefix, 6, hex, sizeof(hex));
+    Serial.printf("[rptr] regions -> %s: not sent (anonymous rate limit, try again in %lu s)\n", hex,
+                  (unsigned long)retry);
+    return false;
+  }
 
   ContactInfo ci;
   ContactInfo* known = rptrMesh().lookupContactByPubKey(f.key, PUB_KEY_SIZE);
@@ -322,11 +380,13 @@ bool regionsStartOne(int idx) {
   }
   memcpy(s_regionsKey, f.key, PUB_KEY_SIZE);
   s_regionsRow = idx;
-  s_regionsSentMs = millis();
-  s_regionsDeadlineMs = s_regionsSentMs + est + kRegionsExtraMs;
+  s_regionsSentMs = now;
+  s_regionsDeadlineMs = now + est + kRegionsExtraMs;
   s_regionsPending = true;
-  s_found.rows[idx].regionsAsked = true;
-  s_pingAnonBudget.noteSent(f.key, s_regionsSentMs);
+  f.regionsAsked = true;
+  f.regionsRateLimited = false;
+  f.regionsRetrySec = 0;
+  s_pingAnonBudget.noteSent(f.key, now);
   ++s_found.serial;
   char hex[16];
   hexPrefix(f.prefix, 6, hex, sizeof(hex));
@@ -353,6 +413,16 @@ bool nameStartOne(int idx) {
   if (s_regionsPending) return false;                       // one anonymous request at a time
   Found& f = s_found.rows[idx];
   if (f.keyLen < kPubKeyBytes || f.hops != 0 || f.name[0] != 0) return false;
+  // S556 P3-6: the same shared budget check before an anonymous name request goes on the air.
+  uint32_t retry = 0;
+  const uint32_t now = millis();
+  if (!s_pingAnonBudget.canSend(f.key, now, &retry)) {
+    char hex[16];
+    hexPrefix(f.prefix, 6, hex, sizeof(hex));
+    Serial.printf("[rptr] name -> unnamed %s: not sent (anonymous rate limit, try again in %lu s)\n",
+                  hex, (unsigned long)retry);
+    return false;
+  }
 
   ContactInfo ci;
   ContactInfo* known = rptrMesh().lookupContactByPubKey(f.key, PUB_KEY_SIZE);
@@ -383,11 +453,11 @@ bool nameStartOne(int idx) {
   memcpy(s_nameKey, f.key, PUB_KEY_SIZE);
   s_nameTag = tag;
   s_nameRow = idx;
-  s_nameSentMs = millis();
-  s_nameDeadlineMs = s_nameSentMs + est + kRegionsExtraMs;
+  s_nameSentMs = now;
+  s_nameDeadlineMs = now + est + kRegionsExtraMs;
   s_namePending = true;
   f.nameAsked = true;
-  s_pingAnonBudget.noteSent(f.key, s_nameSentMs);
+  s_pingAnonBudget.noteSent(f.key, now);
   ++s_found.serial;
   char hex[16];
   hexPrefix(f.prefix, 6, hex, sizeof(hex));
@@ -429,6 +499,7 @@ bool s_pingHasTarget = false;
 char s_pingPw[kPasswordMax + 1] = "";   // RAM only, never logged; wiped when the login step ends
 bool s_pingTypedPw = false;
 bool s_pingWaitingSessionLogin = false;
+bool s_pingWaitingEarlierLogin = false;   // S556 P3-2: log the hold once per Ping
 bool s_pingFinishLogged = false;
 
 // A relay prefix -> a contact name ONLY when exactly one full-key contact matches.
@@ -515,9 +586,14 @@ bool pingTakeResponse(const ContactInfo& from, uint32_t tag, const uint8_t* data
   rptr::LoginAnswer la;
   bool is_login = rptr::parseLoginBodyStrict(data, len, tag, &la);
   const uint32_t now = millis();
+  const bool same_session = s_haveCurrent && memcmp(s_currentKey, from.id.pub_key, PUB_KEY_SIZE) == 0;
 
   if (cancelled) {
-    if (s_ping.cancelledMatches(is_login, tag)) {
+    // S556 P3-3: the cancelled drain is bounded by its own deadline, and a RPTR Manage login in
+    // progress to the same key gets the untagged LOGIN_OK first.
+    const bool session_login = is_login && same_session && s_login.busy();
+    const bool match = s_ping.cancelledMatches(is_login, tag, now);
+    if (rptr::pingCancelledReplyTaken(match, session_login, is_login)) {
       if (handled) *handled = true;
       return true;
     }
@@ -533,7 +609,6 @@ bool pingTakeResponse(const ContactInfo& from, uint32_t tag, const uint8_t* data
   is_login = rptr::pingReplyIsLoginForStep(is_login, step, tag, expected, step_answer_parses);
   const bool want = rptr::pingReplyMatchesStep(true, step, is_login, tag, expected);
 
-  const bool same_session = s_haveCurrent && memcmp(s_currentKey, from.id.pub_key, PUB_KEY_SIZE) == 0;
   const bool session_takes =
       same_session && (is_login ? s_login.busy() : (s_statusPending && tag == s_statusTag));
   const rptr::PingReplyOwner owner =
@@ -590,7 +665,7 @@ bool pingTakeResponse(const ContactInfo& from, uint32_t tag, const uint8_t* data
           // Save ONLY after LOGIN_OK, and only when this Ping used a typed password. The store is
           // RPTR Manage's own saved-password store and its remember rule (non-empty + logged in).
           if (rptr::pingShouldSavePassword(la.ok, s_ping.result().passwordSource, s_pingPw[0] != 0)) {
-            rememberRepeaterPassword(s_ping.result().name, s_pingPw);
+            rememberRepeaterPassword(s_pingKey, s_ping.result().name, s_pingPw);
           }
         } else {
           s_ping.onBadReply(now);
@@ -633,12 +708,6 @@ bool pingTakeResponse(const ContactInfo& from, uint32_t tag, const uint8_t* data
   return true;
 }
 
-bool pingLoginInFlightForKey(const uint8_t* key) {
-  if (key == nullptr) return false;
-  return s_ping.running() && s_ping.step() == rptr::PingStep::Login && s_pingHasTarget &&
-         memcmp(s_pingKey, key, PUB_KEY_SIZE) == 0;
-}
-
 void pingSendStep(uint32_t now) {
   if (!s_ping.needsSend()) return;
   if (!meshLinkReady()) {
@@ -650,7 +719,19 @@ void pingSendStep(uint32_t now) {
   }
   const rptr::PingStep step = s_ping.step();
 
-  // B-9: the Ping's login waits while RPTR Manage is logging in to the same repeater.
+  // S556 P3-2: LOGIN_OK has no request tag, so the Login stays unsent until the earlier login to
+  // this key has timed out; the sheet shows "Waiting for the earlier login to time out".
+  if (step == rptr::PingStep::Login && s_ping.heldForEarlierLogin(now)) {
+    if (!s_pingWaitingEarlierLogin) {
+      s_pingWaitingEarlierLogin = true;
+      ++s_pingSerial;
+      Serial.println("[rptr] ping: login waits for the earlier login to time out");
+    }
+    return;
+  }
+  if (step == rptr::PingStep::Login) s_pingWaitingEarlierLogin = false;
+
+  // B-9: the Ping's login also waits while RPTR Manage is logging in to the same repeater.
   if (step == rptr::PingStep::Login && s_haveCurrent && s_login.busy() &&
       memcmp(s_currentKey, s_pingKey, PUB_KEY_SIZE) == 0) {
     if (!s_pingWaitingSessionLogin) {
@@ -672,7 +753,7 @@ void pingSendStep(uint32_t now) {
   }
 
   ContactInfo ci;
-  if (!findRepeater(s_ping.result().name, &ci)) {
+  if (!findRepeaterByKey(s_pingKey, &ci)) {
     Serial.println("[rptr] ping: contact gone; step not sent");
     s_ping.noteSendFailed(now);
     pingClearPasswordIfLoginOver();
@@ -797,7 +878,17 @@ void pingSendStep(uint32_t now) {
       default: pw_src = ", blank password"; break;
     }
   }
-  s_ping.noteSent(tag, now);
+  // S556 P3-5: upstream's est_timeout plus the same margins RPTR Manage uses (kLoginExtraMs for a
+  // login, the request floor for requests), never the old fixed 6 s.
+  uint32_t waitMs = 0;
+  if (step == rptr::PingStep::Login) {
+    waitMs = rptr::loginDeadlineMs(est);
+  } else if (step == rptr::PingStep::Status || step == rptr::PingStep::Telemetry ||
+             step == rptr::PingStep::Neighbours || step == rptr::PingStep::OwnerInfo ||
+             step == rptr::PingStep::AnonOwner || step == rptr::PingStep::AnonRegions) {
+    waitMs = rptr::requestDeadlineMs(est, rptr::kLoginExtraMs, rptr::kStatusMinMs);
+  }
+  s_ping.noteSent(tag, now, waitMs);
   ++s_pingSerial;
   Serial.printf("[rptr] ping: step %u/%u %s queued (%s%s)\n", (unsigned)res.stepIndex,
                 (unsigned)res.stepTotal, res.stepText, flood ? "flood" : "direct", pw_src);
@@ -806,21 +897,25 @@ void pingSendStep(uint32_t now) {
 
 bool pingOnTraceInternal(uint32_t tag, uint8_t flags, const uint8_t* path_snrs,
                          const uint8_t* path_hashes, uint8_t path_len, int finalSnr4) {
+  if (!s_pingHasTarget) return false;
+  const uint32_t now = millis();
+  // S556 P3-4: a trace carrying the Ping's active, cancelled or just-finished tag belongs to the
+  // Ping: consume or drop it, never let it fall through to the Nodes trace sheet.
+  if (!s_ping.traceTagOwned(tag, now)) return false;
   if (!s_ping.waiting() || s_ping.step() != rptr::PingStep::Trace || !s_ping.tracePlanReady())
-    return false;
-  if (tag != s_ping.expectedTag()) return false;
+    return true;
+  if (tag != s_ping.expectedTag()) return true;
   const rptr::PingTracePlan& plan = s_ping.tracePlan();
   const uint8_t hashBytes = (uint8_t)(1u << (flags & 0x03));
-  if (hashBytes != plan.hashSize) return false;
+  if (hashBytes != plan.hashSize) return true;
   uint8_t snrCount = hashBytes != 0 ? (uint8_t)(path_len / hashBytes) : 0;
   if (snrCount > plan.entries) snrCount = plan.entries;
   rptr::PingTrace tr;
   if (!rptr::parsePingTraceReply(plan, s_ping.expectedTag(), tag, flags, path_snrs, snrCount,
                                  path_hashes, path_len, s_ping.result().name, pingNamer, nullptr,
                                  finalSnr4, finalSnr4 != 0, &tr)) {
-    return false;
+    return true;   // a partial/stale copy with our tag is dropped; keep waiting for the real one
   }
-  const uint32_t now = millis();
   s_ping.onTraceReply(tr, now);
   pingClearPasswordIfLoginOver();
   ++s_pingSerial;
@@ -833,7 +928,7 @@ void pingTick(uint32_t now) {
   // the machine before the next send so the following requests go direct.
   if (s_ping.running() && !s_ping.routeKnown()) {
     ContactInfo ci;
-    if (findRepeater(s_ping.result().name, &ci) && ci.out_path_len != OUT_PATH_UNKNOWN &&
+    if (findRepeaterByKey(s_pingKey, &ci) && ci.out_path_len != OUT_PATH_UNKNOWN &&
         decodeOutPathLen(ci.out_path_len).known) {
       s_ping.onRouteLearned(ci.out_path, ci.out_path_len, now);
     }
@@ -851,11 +946,11 @@ void pingTick(uint32_t now) {
   if (s_ping.phase() == rptr::PingPhase::Done && !s_pingFinishLogged) pingFinishLog(now);
 }
 
-bool pingBegin(const char* name, const char* typedPassword) {
-  if (!meshLinkReady() || name == nullptr || name[0] == 0) return false;
+bool pingBeginKey(const uint8_t key[kPubKeyBytes], const char* name, const char* typedPassword) {
+  if (!meshLinkReady() || key == nullptr || name == nullptr || name[0] == 0) return false;
   if (s_ping.running()) return false;   // one Ping at a time
   ContactInfo ci;
-  if (!findRepeater(name, &ci)) return false;
+  if (!findRepeaterByKey(key, &ci)) return false;
   if (ci.type != ADV_TYPE_REPEATER) return false;   // other node types keep the old Ping
 
   char localPw[kPasswordMax + 1] = "";
@@ -868,14 +963,14 @@ bool pingBegin(const char* name, const char* typedPassword) {
     typed = true;
   } else {
     char saved[kPasswordMax + 1] = "";
-    if (rptrPasswordFor(ci.name, saved, sizeof(saved)) && saved[0] != 0) {
+    // S556 P3-1: read the saved password by this repeater's key only; a same-named contact can
+    // never supply another repeater's password.
+    if (rptrPasswordForKey(ci.id.pub_key, saved, sizeof(saved)) && saved[0] != 0) {
       snprintf(localPw, sizeof(localPw), "%s", saved);
       src = rptr::PingPasswordSource::Saved;
     }
     memset(saved, 0, sizeof(saved));
   }
-  const bool hasSaved = src == rptr::PingPasswordSource::Saved ||
-                        (typed && rptrPingSavedPasswordFor(ci.name));
 
   rptr::PingConfig cfg;
   memcpy(cfg.key, ci.id.pub_key, sizeof(cfg.key));
@@ -888,7 +983,7 @@ bool pingBegin(const char* name, const char* typedPassword) {
     if (bytes <= sizeof(cfg.outPath)) memcpy(cfg.outPath, ci.out_path, bytes);
     else cfg.routeKnown = false;
   }
-  cfg.hasSavedPassword = hasSaved;
+  cfg.hasSavedPassword = rptrPingSavedPasswordForKey(ci.id.pub_key);
   cfg.passwordSource = src;
   cfg.directHashBytes = meshPathHashBytes();
   cfg.ourEpoch = timeKeeper().now();
@@ -896,10 +991,12 @@ bool pingBegin(const char* name, const char* typedPassword) {
   cfg.ourClockTrustworthy = timeKeeper().realSinceBoot() && timeKeeper().source() == TimeSource::Gps;
 
   const uint32_t now = millis();
-  s_ping.start(cfg, now);
+  // S556 P3-2: all Ping logins share the per-key history with RPTR Manage.
+  s_ping.start(cfg, now, &s_loginHistory);
   memcpy(s_pingKey, ci.id.pub_key, PUB_KEY_SIZE);
   s_pingHasTarget = true;
   s_pingWaitingSessionLogin = false;
+  s_pingWaitingEarlierLogin = false;
   s_pingFinishLogged = false;
   pingWipePassword();
   if (localPw[0] != 0) snprintf(s_pingPw, sizeof(s_pingPw), "%s", localPw);
@@ -912,6 +1009,18 @@ bool pingBegin(const char* name, const char* typedPassword) {
   return true;
 }
 
+bool pingBegin(const char* name, const char* typedPassword) {
+  if (!meshLinkReady() || name == nullptr || name[0] == 0) return false;
+  ContactInfo ci;
+  if (!findRepeater(name, &ci)) return false;
+  return pingBeginKey(ci.id.pub_key, ci.name, typedPassword);
+}
+
+void loginRefuse(const char* reason, uint32_t now) {
+  snprintf(s_loginRefusal, sizeof(s_loginRefusal), "%s", reason != nullptr ? reason : "");
+  queueReply((uint8_t)RptrReplyKind::Error, "login", reason != nullptr ? reason : "", now);
+}
+
 }  // namespace
 
 bool rptrLinkBegin() {
@@ -920,11 +1029,7 @@ bool rptrLinkBegin() {
     Serial.println("[rptr] NVS not available: the remembered repeaters will not survive a reboot");
   }
   loadRemembered();
-  int n = 0;
-  for (int i = 0; i < kRemembered; ++i) {
-    if (s_mem[i].magic == kRememberedMagic) ++n;
-  }
-  Serial.printf("[rptr] ready: %d remembered repeater(s), auto-login %s\n", n,
+  Serial.printf("[rptr] ready: %d remembered repeater(s), auto-login %s\n", s_mem.count(),
                 s_autoLogin ? "on" : "off");
   return true;
 }
@@ -1098,28 +1203,36 @@ bool rptrOnControlData(const mesh::Packet* pkt) {
 }
 
 // ---------------------------------------------------------------------------------------------- login
-bool rptrLoginStart(const char* name, const char* password) {
-  if (!meshLinkReady()) return false;
+const char* rptrLoginRefusal() { return s_loginRefusal; }
+
+bool rptrLoginStartKey(const uint8_t key[kPubKeyBytes], const char* password) {
+  s_loginRefusal[0] = 0;
+  const uint32_t now = millis();
+  if (!meshLinkReady()) {
+    loginRefuse("mesh not ready", now);
+    return false;
+  }
   ContactInfo ci;
-  if (!findRepeater(name, &ci)) {
-    queueReply((uint8_t)RptrReplyKind::Error, "login", "no such repeater contact", millis());
+  if (!findRepeaterByKey(key, &ci)) {
+    loginRefuse("no such repeater contact", now);
     return false;
   }
   if (password == nullptr || password[0] == 0) {
-    queueReply((uint8_t)RptrReplyKind::Error, "login", "password required", millis());
+    loginRefuse("password required", now);
     return false;
   }
-  // S556 B-9: never two logins to the same repeater on the air together. The Ping waits for
-  // RPTR Manage above; here Manage refuses while the Ping's Login step is in flight.
-  if (!sessionLoginMaySend(!pingLoginInFlightForKey(ci.id.pub_key))) {
-    queueReply((uint8_t)RptrReplyKind::Error, "login", "ping login in progress", millis());
-    Serial.println("[rptr] login refused: a Ping login to this repeater is in flight");
+  // S556 P3-2: the same rule as the Ping's Login step. LOGIN_OK has no request tag, so a login to
+  // this key is not sent while an earlier login's answer window is still open (Ping or Manage).
+  uint32_t until = 0;
+  if (s_loginHistory.holdAt(ci.id.pub_key, now, &until)) {
+    loginRefuse(kPingWaitingEarlierLogin, now);
+    Serial.printf("[rptr] login not sent: %s\n", kPingWaitingEarlierLogin);
     return false;
   }
   uint32_t est = 0;
   const int rc = rptrMesh().sendLogin(ci, password, est);
   if (rc == MSG_SEND_FAILED) {
-    queueReply((uint8_t)RptrReplyKind::Error, "login", "send failed (packet pool full)", millis());
+    loginRefuse("send failed (packet pool full)", now);
     return false;
   }
   // A login cancels any anonymous regions read: the login answer's first four bytes are a clock, so
@@ -1132,19 +1245,37 @@ bool rptrLoginStart(const char* name, const char* password) {
   snprintf(s_pendingPassword, sizeof(s_pendingPassword), "%s", password);
   memcpy(s_currentKey, ci.id.pub_key, PUB_KEY_SIZE);
   s_haveCurrent = true;
-  s_login.begin(millis(), est);
+  s_login.begin(now, est);
+  s_loginHistory.noteSent(ci.id.pub_key, now, loginDeadlineMs(est));
   s_status = Status();
   s_statusPending = false;
   s_statusRetried = false;
   s_pendingHead = 0;
   s_pendingCount = 0;
   Serial.printf("[rptr] login sent (%s), deadline %lu ms\n",
-                rc == MSG_SEND_SENT_FLOOD ? "flood" : "direct", (unsigned long)est);
+                rc == MSG_SEND_SENT_FLOOD ? "flood" : "direct",
+                (unsigned long)loginDeadlineMs(est));
   return true;
+}
+
+bool rptrLoginStart(const char* name, const char* password) {
+  if (!meshLinkReady()) {
+    s_loginRefusal[0] = 0;
+    loginRefuse("mesh not ready", millis());
+    return false;
+  }
+  ContactInfo ci;
+  if (!findRepeater(name, &ci)) {
+    s_loginRefusal[0] = 0;
+    loginRefuse("no such repeater contact", millis());
+    return false;
+  }
+  return rptrLoginStartKey(ci.id.pub_key, password);
 }
 
 void rptrLogout() {
   s_login.reset();
+  s_loginRefusal[0] = 0;
   s_pendingPassword[0] = 0;
   s_haveCurrent = false;
   s_currentName[0] = 0;
@@ -1317,7 +1448,7 @@ void rptrOnResponse(const ContactInfo& from, uint32_t tag, const uint8_t* data, 
       if (s_login.loggedIn() && s_pendingPassword[0]) {
         // Remember this repeater and its password: the next visit logs in by itself. The password
         // is written to NVS and never printed anywhere.
-        rememberRepeaterPassword(s_currentName, s_pendingPassword);
+        rememberRepeaterPassword(s_currentKey, s_currentName, s_pendingPassword);
       }
       s_pendingPassword[0] = 0;
       return;
@@ -1414,49 +1545,45 @@ void rptrOnCliReply(const char* fromName, const char* text) {
 }
 
 // ---------------------------------------------------------------------------------- remembered list
-int rptrRememberedCount() {
-  int n = 0;
-  for (int i = 0; i < kRemembered; ++i) {
-    if (s_mem[i].magic == kRememberedMagic && s_mem[i].name[0]) ++n;
-  }
-  return n;
-}
+int rptrRememberedCount() { return s_mem.count(); }
 
-const char* rptrRememberedName(int i) {
-  int at = 0;
-  for (int k = 0; k < kRemembered; ++k) {
-    if (s_mem[k].magic != kRememberedMagic || s_mem[k].name[0] == 0) continue;
-    if (at == i) return s_mem[k].name;
-    ++at;
-  }
-  return "";
-}
+const char* rptrRememberedName(int i) { return s_mem.nameAt(i); }
 
 const char* rptrLastRemembered() {
   const int n = rptrRememberedCount();
   return n > 0 ? rptrRememberedName(0) : "";
 }
 
-bool rptrPasswordFor(const char* name, char* out, size_t cap) {
-  if (out == nullptr || cap == 0) return false;
-  out[0] = 0;
-  const int at = findRemembered(name);
-  if (at < 0 || s_mem[at].password[0] == 0) return false;
-  snprintf(out, cap, "%s", s_mem[at].password);
-  return true;
+bool rptrRememberedForKey(const uint8_t key[kPubKeyBytes]) { return s_mem.hasKey(key); }
+
+bool rptrPasswordForKey(const uint8_t key[kPubKeyBytes], char* out, size_t cap) {
+  return s_mem.passwordForKey(key, out, cap);
 }
 
-bool rptrForget(const char* name) {
-  const int at = findRemembered(name);
-  if (at < 0) return false;
-  s_mem[at] = Remembered();
+bool rptrForgetKey(const uint8_t key[kPubKeyBytes]) {
+  int at = -1;
+  if (!s_mem.forget(key, &at)) return false;
   if (s_prefsOk) {
-    char key[4] = {'e', (char)('0' + at), 0, 0};
-    s_prefs.remove(key);
+    char nvsKey[4] = {'e', (char)('0' + at), 0, 0};
+    s_prefs.remove(nvsKey);
   }
   // EST-399: the stored slot's index, not the repeater's name (rule 9).
   Serial.printf("[rptr] forgot index %d\n", at);
   return true;
+}
+
+bool rptrPasswordFor(const char* name, char* out, size_t cap) {
+  if (out == nullptr || cap == 0) return false;
+  out[0] = 0;
+  ContactInfo ci;
+  if (!findRepeater(name, &ci)) return false;
+  return rptrPasswordForKey(ci.id.pub_key, out, cap);
+}
+
+bool rptrForget(const char* name) {
+  ContactInfo ci;
+  if (!findRepeater(name, &ci)) return false;
+  return rptrForgetKey(ci.id.pub_key);
 }
 
 bool rptrAutoLogin() { return s_autoLogin; }
@@ -1468,6 +1595,15 @@ void rptrSetAutoLogin(bool on) {
 }
 
 // --------------------------------------------------------------------------------- S556 Ping facade
+bool rptrPingStartKey(const uint8_t key[kPubKeyBytes], const char* name) {
+  return pingBeginKey(key, name, nullptr);
+}
+
+bool rptrPingStartTypedKey(const uint8_t key[kPubKeyBytes], const char* name, const char* password) {
+  if (password == nullptr || password[0] == 0) return false;
+  return pingBeginKey(key, name, password);
+}
+
 bool rptrPingStart(const char* name) { return pingBegin(name, nullptr); }
 
 bool rptrPingStartTyped(const char* name, const char* password) {
@@ -1490,14 +1626,11 @@ void rptrPingCancel() {
                 (unsigned)r.packets, (unsigned long)(r.elapsedMs / 1000u));
 }
 
-bool rptrPingSavedPasswordFor(const char* name) {
-  char pw[kPasswordMax + 1] = "";
-  const bool ok = rptrPasswordFor(name, pw, sizeof(pw)) && pw[0] != 0;
-  memset(pw, 0, sizeof(pw));
-  return ok;
-}
+bool rptrPingSavedPasswordForKey(const uint8_t key[kPubKeyBytes]) { return s_mem.hasKey(key); }
 
-bool rptrPingForgetSavedPassword(const char* name) { return rptrForget(name); }
+bool rptrPingForgetSavedPasswordKey(const uint8_t key[kPubKeyBytes]) {
+  return rptrForgetKey(key);
+}
 
 bool rptrOnTrace(uint32_t tag, uint8_t flags, const uint8_t* path_snrs, const uint8_t* path_hashes,
                  uint8_t path_len, int finalSnr4) {

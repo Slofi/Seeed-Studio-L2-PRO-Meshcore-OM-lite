@@ -765,6 +765,7 @@ uint32_t s_traceSerial = 0;
 uint32_t s_traceSentMs = 0;
 bool s_tracePending = false;
 uint32_t s_traceDeadlineMs = 0;
+uint32_t s_traceTag = 0;   // S556 P3-4: the trace tag the Nodes page actually sent
 
 class OmListener : public MyMesh::Listener {
  public:
@@ -840,7 +841,9 @@ class OmListener : public MyMesh::Listener {
     // never opens the Nodes trace sheet.
     const int finalSnr4 = pkt ? (int)lroundf(pkt->getSNR() * 4.0f) : 0;
     if (rptrOnTrace(tag, flags, path_snrs, path_hashes, path_len, finalSnr4)) return;
-    (void)tag;
+    // S556 P3-4: only a trace the Nodes page sent (still pending AND with its own tag) may open
+    // the trace sheet. A late Ping trace never falls through to here as a spurious sheet.
+    if (!s_tracePending || tag != s_traceTag) return;
     (void)auth_code;
     const uint8_t path_sz = (uint8_t)(flags & 0x03);
     const uint8_t hashBytes = (uint8_t)(1u << path_sz);
@@ -2439,6 +2442,7 @@ bool meshNodeTrace(const char* name) {
   snprintf(s_trace.node, sizeof(s_trace.node), "%s", ci.name);
   s_traceSentMs = millis();
   s_traceDeadlineMs = s_traceSentMs + 12000;   // a trace must come back through every hop
+  s_traceTag = tag;   // S556 P3-4: only this tag belongs to the Nodes trace sheet
   s_tracePending = true;
   ++s_traceSerial;
   const uint8_t pathBytes = (uint8_t)(spec.count * spec.hashSize);
@@ -2491,6 +2495,8 @@ bool meshNodeRemove(const char* name) {
   if (!the_mesh.removeContact(ci)) return false;
   store.saveContacts(&the_mesh);
   favouriteSet(ci.id.pub_key, false);
+  // S556 P3-1: removing a contact forgets its saved repeater password (keyed by its public key).
+  om::rptrForgetKey(ci.id.pub_key);
   s_knownKeys.remove(om::ui::KnownKeySet::keyHash(ci.id.pub_key, PUB_KEY_SIZE));
   Serial.printf("[mc] contact id %08lx removed\n", contactLogId(ci));
   return true;

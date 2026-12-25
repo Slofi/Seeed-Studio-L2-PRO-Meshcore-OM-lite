@@ -739,10 +739,9 @@ void usbCommandExecute(char* text, char* reply, size_t cap) {
         const bool sent = om::rptrLoginStart(cmd.text, pw);
         memset(pw, 0, sizeof(pw));
         if (!sent) {
-          snprintf(reply, cap,
-                   "[cmd] error rptr login name=\"%s\": no such repeater contact, run rptr scan "
-                   "first",
-                   cmd.text);
+          const char* why = om::rptrLoginRefusal();
+          snprintf(reply, cap, "[cmd] error rptr login name=\"%s\": %s", cmd.text,
+                   why != nullptr && why[0] ? why : "not sent");
           return;
         }
         snprintf(reply, cap, "[cmd] ok rptr login name=\"%s\" result=sent rtt=0", cmd.text);

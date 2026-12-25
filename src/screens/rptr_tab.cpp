@@ -108,6 +108,10 @@ static bool g_rptrPickDragging = false;
 
 // --- the open session
 static char g_rptrNode[32] = "";                     // the repeater this page is about (Settings too)
+// S556 P3-1: the open repeater's 32-byte key. Saved passwords, login and forget use this key, never
+// a name lookup that could pick another contact with the same name.
+static bool g_rptrHasKey = false;
+static uint8_t g_rptrKey[om::rptr::kPubKeyBytes] = {};
 static bool g_rptrLoggedIn = false;
 static bool g_rptrRemembered = false;
 static uint8_t g_rptrFoundIndex = 255;               // the row in the last scan
@@ -251,6 +255,8 @@ static void rptrClearSession() {
   g_rptrList = true;
   g_rptrPage = om::rptr::Page::List;
   g_rptrNode[0] = 0;
+  g_rptrHasKey = false;
+  memset(g_rptrKey, 0, sizeof(g_rptrKey));
   g_rptrLoggedIn = false;
   g_rptrRemembered = false;
   g_rptrFoundIndex = 255;
@@ -303,6 +309,10 @@ static void rptrFillAnonFromScan() {
       g_rptrAnon.regionCount = f.anon.count;
       g_rptrAnon.clock = f.anon.clock;
       snprintf(g_rptrAnon.regions, sizeof(g_rptrAnon.regions), "%s", f.anon.text);
+    } else if (f.regionsRateLimited) {
+      // S556 P3-6: the shared anonymous budget refused the request; show the retry time.
+      g_rptrAnon.rateLimited = true;
+      g_rptrAnon.retrySec = f.regionsRetrySec;
     } else if (f.regionsAsked) {
       g_rptrAnon.asked = true;
     }
@@ -319,30 +329,48 @@ static void rptrOpenAt(const char* name, uint8_t index) {
   g_rptrFoundIndex = index;
   g_rptrFacts.reset();
   rptrSyncDraft();
-  rptrFillAnonFromScan();
-  for (int i = 0; i < om::rptrRememberedCount(); ++i) {
-    if (strcmp(om::rptrRememberedName(i), g_rptrNode) == 0) g_rptrRemembered = true;
+  // S556 P3-1: take the key from the scan row first, else from the contact table once.
+  if (index < 255 && index < om::rptrScan().count &&
+      om::rptrScan().rows[index].keyLen >= om::rptr::kPubKeyBytes) {
+    memcpy(g_rptrKey, om::rptrScan().rows[index].key, sizeof(g_rptrKey));
+    g_rptrHasKey = true;
   }
+  rptrFillAnonFromScan();
   if (index == 255) {
     // A remembered name with no scan row: look it up by name in the last scan.
     const om::rptr::FoundList& found = om::rptrScan();
     for (int i = 0; i < found.count; ++i) {
       if (strcmp(found.rows[i].name, g_rptrNode) == 0) {
         g_rptrFoundIndex = (uint8_t)i;
+        if (!g_rptrHasKey && found.rows[i].keyLen >= om::rptr::kPubKeyBytes) {
+          memcpy(g_rptrKey, found.rows[i].key, sizeof(g_rptrKey));
+          g_rptrHasKey = true;
+        }
         rptrFillAnonFromScan();
         break;
       }
     }
   }
+  if (!g_rptrHasKey) {
+    om::MeshContact mc{};
+    if (om::meshContactByName(g_rptrNode, &mc) && mc.has_key) {
+      memcpy(g_rptrKey, mc.pub_key, sizeof(g_rptrKey));
+      g_rptrHasKey = true;
+    }
+  }
+  g_rptrRemembered = g_rptrHasKey && om::rptrRememberedForKey(g_rptrKey);
   // Before login the page fills itself: the anonymous regions read needs no password.
   if (g_rptrFoundIndex < 255 && !g_rptrAnon.valid && !om::rptrRegionsBusy()) {
     if (om::rptrRegionsQuery(g_rptrFoundIndex)) g_rptrAnon.asked = true;
+    else rptrFillAnonFromScan();   // P3-6: pick up a rate-limited refusal for the page
   }
-  if (g_rptrRemembered && om::rptrAutoLogin()) {
+  if (g_rptrRemembered && om::rptrAutoLogin() && g_rptrHasKey) {
     char pw[om::rptr::kPasswordMax + 1] = "";
-    if (om::rptrPasswordFor(g_rptrNode, pw, sizeof(pw)) && om::rptrLoginStart(g_rptrNode, pw)) {
+    if (om::rptrPasswordForKey(g_rptrKey, pw, sizeof(pw)) && om::rptrLoginStartKey(g_rptrKey, pw)) {
       g_rptrLoginWait = millis();
       Serial.printf("[rptr] auto-login started (found %d)\n", (int)g_rptrFoundIndex);
+    } else if (om::rptrLoginRefusal()[0]) {
+      Serial.printf("[rptr] auto-login not sent: %s\n", om::rptrLoginRefusal());
     }
     memset(pw, 0, sizeof(pw));
   }
@@ -356,8 +384,11 @@ static void rptrLoginNow() {
     toast("Password required.");
     return;
   }
-  if (!om::rptrLoginStart(g_rptrNode, g_rptrPw)) {
-    toast("Login not sent: no such contact.");
+  const bool sent = g_rptrHasKey ? om::rptrLoginStartKey(g_rptrKey, g_rptrPw)
+                                 : om::rptrLoginStart(g_rptrNode, g_rptrPw);
+  if (!sent) {
+    const char* why = om::rptrLoginRefusal();
+    toast(why != nullptr && why[0] ? why : "Login not sent: no such contact.");
     return;
   }
   g_rptrLoginWait = millis();
@@ -568,6 +599,16 @@ static void rptrConfirmApplied(ui::ConfirmKind kind, int arg, bool on, const cha
       g_rptrResultPending = false;
       g_rptrDirty = true;
       break;
+    case ui::ConfirmKind::RptrForgetPassword:
+      // S556 P3-1: forget by the open repeater's key (same store the Ping uses).
+      if (g_rptrHasKey) om::rptrForgetKey(g_rptrKey);
+      else om::rptrForget(g_rptrNode);
+      g_rptrRemembered = false;
+      snprintf(g_rptrResult, sizeof(g_rptrResult), "Password forgotten");
+      g_rptrResultOk = true;
+      g_rptrResultPending = false;
+      g_rptrDirty = true;
+      break;
     case ui::ConfirmKind::RptrRemoveRegion: {
       char removeLine[80];
       om::rptr::cliRegionRemove(removeLine, sizeof(removeLine), value != nullptr ? value : "*");
@@ -583,14 +624,6 @@ static void rptrConfirmApplied(ui::ConfirmKind kind, int arg, bool on, const cha
     }
     case ui::ConfirmKind::RptrSetClock:
       rptrSetClockNow();
-      g_rptrDirty = true;
-      break;
-    case ui::ConfirmKind::RptrForgetPassword:
-      om::rptrForget(g_rptrNode);
-      g_rptrRemembered = false;
-      snprintf(g_rptrResult, sizeof(g_rptrResult), "Password forgotten");
-      g_rptrResultOk = true;
-      g_rptrResultPending = false;
       g_rptrDirty = true;
       break;
     case ui::ConfirmKind::RptrApply:
@@ -1786,11 +1819,15 @@ static bool handleRptrTap(int x, int y) {
     case om::ui::RptrHit::BigButton:
       if (g_rptrRemembered) {
         char pw[om::rptr::kPasswordMax + 1] = "";
-        if (!om::rptrPasswordFor(g_rptrNode, pw, sizeof(pw))) {
+        const bool havePw = g_rptrHasKey ? om::rptrPasswordForKey(g_rptrKey, pw, sizeof(pw))
+                                         : om::rptrPasswordFor(g_rptrNode, pw, sizeof(pw));
+        if (!havePw) {
           toast("No stored password. Type it.");
           rptrOpenSheet(1, om::ui::KeyboardField::RptrPassword, "repeater password", "", true);
-        } else if (!om::rptrLoginStart(g_rptrNode, pw)) {
-          toast("Login not sent: no such contact.");
+        } else if (!(g_rptrHasKey ? om::rptrLoginStartKey(g_rptrKey, pw)
+                                  : om::rptrLoginStart(g_rptrNode, pw))) {
+          const char* why = om::rptrLoginRefusal();
+          toast(why != nullptr && why[0] ? why : "Login not sent: no such contact.");
           rptrOpenSheet(1, om::ui::KeyboardField::RptrPassword, "repeater password", "", true);
         } else {
           g_rptrLoginWait = millis();
@@ -2003,6 +2040,7 @@ bool mapPickerDragging() { return g_rptrPickDragging; }
 bool tabBarShown() { return ui::rptrTabBarShown(false, g_rptrOsk, g_rptrMapPick); }
 bool listShowing() { return g_rptrList; }
 const char* openNodeName() { return g_rptrNode; }
+const uint8_t* openNodeKey() { return g_rptrHasKey ? g_rptrKey : nullptr; }
 
 void open(const char* name) { rptrOpen(name); }
 void clearSession() { rptrClearSession(); }

@@ -18,6 +18,10 @@ struct NodeItem {
   char note[16] = "";   // "direct", "path 4B", ...
   char age[16] = "";    // "14:02", "Mon 14:02", "10.11. 14:02", or an age when the clock was not real
   bool favourite = false;   // a star, kept in our own NVS
+  // S556 P3-1: the row's own 32-byte public key, so Ping targets this exact contact even when two
+  // contacts advertise the same name.
+  bool hasKey = false;
+  uint8_t key[32] = {};
 };
 
 struct NodesView {

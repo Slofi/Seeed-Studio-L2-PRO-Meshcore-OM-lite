@@ -25,6 +25,7 @@
 #include "i2c_bus.h"     // EST-S517-touch: the one lock for I2C port 0
 #include "position.h"    // EST-387: the own position an aid frame may carry
 #include "sd_budget.h"   // EST-380: the SD open-file budget the mount limit is checked against
+#include "tap_log.h"     // S556 P3-9: the shell owns the password-keyboard mask flag
 #include "timekeeper.h"
 #include "ui/layout.h"   // clampTouchToScreen: the same edge rule the hit tests use
 #include "ui/press.h"     // EST-390: the one pressed-look blend for omFrameBlendRect
@@ -554,8 +555,14 @@ bool readTouchPanel(uint16_t& x, uint16_t& y) {
   if (cx != (int)rx || cy != (int)ry) {
     static bool logged = false;
     if (!logged) {
-      Serial.printf("[touch] raw %u,%u -> %d,%d (clamped to %dx%d)\n", (unsigned)rx, (unsigned)ry,
-                    cx, cy, w, h);
+      // S556 P3-9: mask this coordinate line like the [tap] lines while any password keyboard is
+      // open; the shell owns the flag and board.cpp reads it through om::tapLogMasked().
+      if (om::tapLogMasked()) {
+        Serial.println("[touch] raw point clamped (password keyboard)");
+      } else {
+        Serial.printf("[touch] raw %u,%u -> %d,%d (clamped to %dx%d)\n", (unsigned)rx, (unsigned)ry,
+                      cx, cy, w, h);
+      }
       logged = true;
     }
     rx = (uint16_t)cx;

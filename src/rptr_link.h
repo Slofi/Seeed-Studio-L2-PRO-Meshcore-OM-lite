@@ -49,9 +49,13 @@ uint32_t rptrScanSerial();
 
 // --- the open repeater session -------------------------------------------------------------------
 // `rptrLoginStart` looks the name up in MeshCore's contact table and sends upstream's login. On a
-// successful answer the password is remembered for that repeater (NVS), so the next visit can log in
-// by itself; the password is never logged and never handed to a reply line.
+// successful answer the password is remembered for that repeater key (NVS), so the next visit can
+// log in by itself; the password is never logged and never handed to a reply line.
 bool rptrLoginStart(const char* name, const char* password);
+// S556 P3-1: the key-exact path RPTR Manage uses; never resolves a duplicate contact name.
+bool rptrLoginStartKey(const uint8_t key[rptr::kPubKeyBytes], const char* password);
+// The plain reason the last rptrLoginStart* refused (e.g. kPingWaitingEarlierLogin), "" if none.
+const char* rptrLoginRefusal();
 void rptrLogout();
 bool rptrLoggedIn();
 const char* rptrCurrentName();
@@ -96,11 +100,14 @@ uint32_t rptrReplySerial();
 bool rptrReplyTake(RptrReply* out);
 
 // --- remembered repeaters (NVS) ------------------------------------------------------------------
-// Up to four, each {name, password}. `rptrPasswordFor` is the ONLY way to read one back and only the
-// link and the auto-login use it; no caller prints it.
+// S556 P3-1: up to four, keyed by the 32-byte public key; the name is display only. The name-based
+// helpers resolve one contact and then use the key-exact store; no caller prints the password.
 int rptrRememberedCount();
 const char* rptrRememberedName(int i);
 const char* rptrLastRemembered();
+bool rptrRememberedForKey(const uint8_t key[rptr::kPubKeyBytes]);
+bool rptrPasswordForKey(const uint8_t key[rptr::kPubKeyBytes], char* out, size_t cap);
+bool rptrForgetKey(const uint8_t key[rptr::kPubKeyBytes]);
 bool rptrPasswordFor(const char* name, char* out, size_t cap);
 bool rptrForget(const char* name);
 bool rptrAutoLogin();
@@ -116,15 +123,19 @@ void rptrSetAutoLogin(bool on);
 // any log or reply line and is wiped when the login step ends.
 bool rptrPingStart(const char* name);
 bool rptrPingStartTyped(const char* name, const char* password);
+// S556 P3-1: target the exact contact key (the Nodes row's own pub_key), so a duplicate name can
+// never redirect the Ping or its saved password to another repeater.
+bool rptrPingStartKey(const uint8_t key[rptr::kPubKeyBytes], const char* name);
+bool rptrPingStartTypedKey(const uint8_t key[rptr::kPubKeyBytes], const char* name, const char* password);
 bool rptrPingActive();
 uint32_t rptrPingSerial();
 const rptr::PingResult& rptrPingResult();
 void rptrPingCancel();
-// True when a non-empty saved RPTR password exists for that contact (used by the sheet's rule).
-bool rptrPingSavedPasswordFor(const char* name);
-// Forget the saved password for that contact (same store RPTR Manage uses), then the caller starts
-// a blank Ping. No password text is logged.
-bool rptrPingForgetSavedPassword(const char* name);
+// True when a non-empty saved RPTR password exists for that key (used by the sheet's rule).
+bool rptrPingSavedPasswordForKey(const uint8_t key[rptr::kPubKeyBytes]);
+// Forget the saved password for that key (same store RPTR Manage uses), then the caller starts a
+// blank Ping. No password text is logged.
+bool rptrPingForgetSavedPasswordKey(const uint8_t key[rptr::kPubKeyBytes]);
 
 // --- listener hooks, called from mesh_link.cpp ---------------------------------------------------
 // A control-data packet (the discovery answer). Returns true when it was ours (matched the tag), so

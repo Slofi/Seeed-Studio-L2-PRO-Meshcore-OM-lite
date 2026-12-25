@@ -109,6 +109,8 @@ static bool g_nodeTraceOpen = false;       // the sheet is showing that trace
 // S556: the repeater Ping sheet and its shared RPTR password keyboard.
 static bool g_nodePingOpen = false;
 static char g_nodePingName[32] = "";
+static bool g_nodePingHasKey = false;
+static uint8_t g_nodePingKey[om::rptr::kPubKeyBytes] = {};
 static int g_nodePingScroll = 0;
 static int g_nodePingScroll0 = 0;
 static uint32_t g_nodePingSerial = 0;
@@ -164,6 +166,9 @@ static void refreshNodes() {
   for (int i = 0; i < n; ++i) {
     om::ui::NodeItem& it = g_nodes[i];
     snprintf(it.name, sizeof(it.name), "%s", list[i].name);
+    it.hasKey = list[i].has_key;
+    if (list[i].has_key) memcpy(it.key, list[i].pub_key, sizeof(it.key));
+    else memset(it.key, 0, sizeof(it.key));
     switch (list[i].type) {
       case 1: it.type = om::ui::NodeType::Client; break;     // ADV_TYPE_CHAT
       case 2: it.type = om::ui::NodeType::Repeater; break;   // ADV_TYPE_REPEATER
@@ -283,9 +288,12 @@ static void pingStartAgain(const char* typed) {
   // Enter on the Ping sheet means "Ping again at once"; one Ping at a time, so a still-running
   // Ping is stopped waiting first (packets already sent cannot be recalled; the link logs that).
   if (om::rptrPingActive()) om::rptrPingCancel();
-  const bool started = typed != nullptr && typed[0] != 0
-                           ? om::rptrPingStartTyped(g_nodePingName, typed)
-                           : om::rptrPingStart(g_nodePingName);
+  // S556 P3-1: restart the exact contact this sheet was opened on (its key, not its name).
+  const bool started = g_nodePingHasKey
+                           ? (typed != nullptr && typed[0] != 0
+                                  ? om::rptrPingStartTypedKey(g_nodePingKey, g_nodePingName, typed)
+                                  : om::rptrPingStartKey(g_nodePingKey, g_nodePingName))
+                           : false;
   if (!started) showToast("Ping not started: another Ping is running.");
   g_nodePingSerial = om::rptrPingSerial();
   drawHome();
@@ -321,10 +329,11 @@ static void pingPwCancel() {
 
 static void openPingSheet(int node) {
   if (node < 0 || node >= g_nodeCount) return;
-  om::MeshContact c{};
-  if (!om::meshContactByName(g_nodes[node].name, &c)) return;
-  if (c.type != om::ui::kAdvRepeater || !c.has_key) return;
-  const bool started = om::rptrPingStart(c.name);
+  const om::ui::NodeItem& row = g_nodes[node];
+  // S556 P3-1: use the row's own public key, never a name lookup that can pick another contact
+  // advertising the same name.
+  if (row.type != om::ui::NodeType::Repeater || !row.hasKey) return;
+  const bool started = om::rptrPingStartKey(row.key, row.name);
   if (!started) {
     showToast("Ping not started: another Ping is running.");
     return;
@@ -334,7 +343,9 @@ static void openPingSheet(int node) {
   g_nodePingScroll = 0;
   g_nodePingPwKb = false;
   pingPwWipe();
-  snprintf(g_nodePingName, sizeof(g_nodePingName), "%s", c.name);
+  snprintf(g_nodePingName, sizeof(g_nodePingName), "%s", row.name);
+  g_nodePingHasKey = true;
+  memcpy(g_nodePingKey, row.key, sizeof(g_nodePingKey));
   g_nodePingSerial = om::rptrPingSerial();
   Serial.println("[nodes] ping sheet opened");
   drawHome();
@@ -1270,7 +1281,21 @@ void pumpPing() {
 
 void pingClearPasswordConfirmed(const char* name) {
   if (name == nullptr || name[0] == 0) return;
-  om::rptrPingForgetSavedPassword(name);   // the same store RPTR Manage uses; no text logged
+  // S556 P3-1: forget by key. The open Ping sheet's own key is exact; another name is resolved to
+  // its contact once (only one key can be forgotten).
+  uint8_t key[om::rptr::kPubKeyBytes] = {};
+  bool haveKey = false;
+  if (g_nodePingOpen && g_nodePingHasKey && strcmp(g_nodePingName, name) == 0) {
+    memcpy(key, g_nodePingKey, sizeof(key));
+    haveKey = true;
+  } else {
+    om::MeshContact c{};
+    if (om::meshContactByName(name, &c) && c.has_key) {
+      memcpy(key, c.pub_key, sizeof(key));
+      haveKey = true;
+    }
+  }
+  if (haveKey) om::rptrPingForgetSavedPasswordKey(key);   // same store RPTR Manage uses; no text logged
   showToast("Saved password cleared.");
   if (g_nodePingOpen && strcmp(g_nodePingName, name) == 0) pingStartAgain(nullptr);
 }

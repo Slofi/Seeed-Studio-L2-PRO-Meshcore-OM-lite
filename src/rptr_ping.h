@@ -53,6 +53,9 @@ constexpr int kMaxPingTraceSegments  = 8;
 // The three honest wordings (ported from the Tanmatsu reference):
 constexpr const char* kPingNoAnswerSaved =
     "No answer to the login: the saved password may be wrong, or the repeater did not hear us.";
+// S556 P3-7: the sentence follows the password that was actually tried.
+constexpr const char* kPingNoAnswerTyped =
+    "No answer to the login: the password may be wrong, or the repeater is out of range.";
 constexpr const char* kPingNoAnswerReachable =
     "Reached, but it has a guest password: battery and status need a login (RPTR Manage).";
 constexpr const char* kPingNoAnswerNothing =
@@ -82,9 +85,33 @@ inline PingReplyOwner routePingReplyEx(bool ping_open, bool ping_cancelled, bool
   return PingReplyOwner::None;
 }
 
-// B-9: never two logins to the same repeater on the air together.
+// B-9: never two logins to the same repeater on the air together. S556 P3-2: the design the
+// Tanmatsu got today: per repeater key remember when the last login went on the air and its real
+// wait; a new Ping's Login stays unsent until that window is over, and RPTR Manage uses the same
+// shared history. LOGIN_OK carries no request tag (reference/meshcore-repeater-v1.18.0/MyMesh.cpp:
+// 137-144), so only waiting out the earlier window makes a new login safe.
+constexpr int kPingLoginHistoryKeys = 8;
+struct PingLoginHistory {
+  struct Entry {
+    uint8_t  key[kPubKeyBytes] = {};
+    uint32_t sentMs = 0;
+    uint32_t waitMs = 0;
+    bool     used = false;
+  };
+  Entry entries[kPingLoginHistoryKeys];
+  void noteSent(const uint8_t key[kPubKeyBytes], uint32_t nowMs, uint32_t waitMs);
+  bool holdAt(const uint8_t key[kPubKeyBytes], uint32_t nowMs, uint32_t* untilMs = nullptr) const;
+};
+constexpr const char* kPingWaitingEarlierLogin = "Waiting for the earlier login to time out";
+
 inline bool pingLoginMaySend(bool sameKeySessionLoginBusy) { return !sameKeySessionLoginBusy; }
 inline bool sessionLoginMaySend(bool sameKeyPingLoginInFlight) { return !sameKeyPingLoginInFlight; }
+// S556 P3-3: a cancelled Ping's reply drain consumes only its own matched, unexpired reply, and a
+// session login in progress to the same key takes the untagged LOGIN_OK first.
+inline bool pingCancelledReplyTaken(bool cancelled_match, bool session_login_same_key,
+                                    bool is_login_answer) {
+  return cancelled_match && !(session_login_same_key && is_login_answer);
+}
 
 // ---------------------------------------------------------------------------------------- parsers
 // Strict LOGIN_OK parse of the 13-byte record inside its 16-byte padded block (or the raw 13 bytes):
@@ -165,8 +192,10 @@ struct PingTracePlan {
 bool buildPingTracePlan(uint8_t hashSize, const uint8_t* relays, uint8_t relayHops,
                         const uint8_t targetPub[kPubKeyBytes], PingTracePlan* out);
 
+// S556 P3: "%s -> %s" of two 31-byte names is 31 + 4 + 31 + NUL = 67 bytes, not 48.
+constexpr int kPingTraceLabelMax = kNameMax * 2 + 5;
 struct PingTraceSegment {
-  char   label[48] = "";
+  char   label[kPingTraceLabelMax] = "";
   bool   haveSnr   = false;
   int8_t snr4      = 0;
   bool   dim       = false;
@@ -272,6 +301,11 @@ struct PingResult {
   uint8_t  routeLen          = 0xFF;
   uint8_t  initialHops       = 0;
   bool     passwordNotSavedNoAnswer = false;
+  // S556 P3-2: the Login step is in Send waiting for the earlier login's window to pass.
+  bool     waitEarlierLogin = false;
+  // S556 P3-8: the route the Status request actually used (0 hops direct -> SNR both ways).
+  bool     statusRouteKnown = false;
+  uint8_t  statusHops       = 0;
 
   PingStep step = PingStep::Idle;
   uint8_t  stepIndex = 0;
@@ -357,7 +391,9 @@ class PingMachine {
  public:
   PingMachine() { reset(); }
   void reset();
-  bool start(const PingConfig& cfg, uint32_t nowMs);
+  // S556 P3-2: `sharedHistory` is the per-key login history shared with RPTR Manage. nullptr uses
+  // the machine's own history (host tests).
+  bool start(const PingConfig& cfg, uint32_t nowMs, PingLoginHistory* sharedHistory = nullptr);
   bool running() const { return ph_ == PingPhase::Send || ph_ == PingPhase::Wait; }
   bool needsSend() const { return ph_ == PingPhase::Send; }
   bool waiting() const { return ph_ == PingPhase::Wait; }
@@ -374,7 +410,17 @@ class PingMachine {
   bool tracePlanReady() const { return plan_ready_; }
   bool prepareTrace(uint32_t nowMs);
 
-  void noteSent(uint32_t tag, uint32_t nowMs);
+  // S556 P3-2: true while Login must stay unsent because an earlier login to this key may still be
+  // answered; updates result().waitEarlierLogin for the sheet.
+  bool heldForEarlierLogin(uint32_t nowMs);
+  // S556 P3-4: true when this trace tag is the Ping's own (active Trace, cancelled drain, or the
+  // trace it just finished/timed out).
+  bool traceTagOwned(uint32_t tag, uint32_t nowMs) const;
+
+  // S556 P3-5: `waitMs` is this step's real deadline from upstream's est (0 keeps the old constant
+  // for host callers; the glue always passes the computed value except for Trace, which uses its
+  // own plan timeout).
+  void noteSent(uint32_t tag, uint32_t nowMs, uint32_t waitMs = 0);
   void noteSendFailed(uint32_t nowMs);
 
   bool onLoginReply(const LoginAnswer& a, int signalSnr4, bool haveSignal, uint32_t nowMs);
@@ -391,7 +437,8 @@ class PingMachine {
   bool onTimeout(uint32_t nowMs);
   void onRouteLearned(const uint8_t* path, uint8_t pathLen, uint32_t nowMs);
   void cancel(uint32_t nowMs);
-  bool cancelledMatches(bool is_login, uint32_t tag) const;
+  // S556 P3-3: the cancelled reply drain ends at the cancelled step's own deadline.
+  bool cancelledMatches(bool is_login, uint32_t tag, uint32_t nowMs) const;
 
  private:
   void enterStep(PingStep ns, uint32_t nowMs);
@@ -418,7 +465,13 @@ class PingMachine {
   uint8_t    direct_hash_bytes_ = 2;
   PingStep   cancelled_step_ = PingStep::Idle;
   uint32_t   cancelled_tag_ = 0;
+  uint32_t   cancelled_deadline_ms_ = 0;
   uint32_t   attempt_sent_ms_ = 0;
+  PingLoginHistory own_history_;
+  PingLoginHistory* shared_history_ = nullptr;
+  bool       login_held_ = false;
+  uint32_t   login_hold_until_ = 0;
+  uint32_t   last_trace_tag_ = 0;   // P3-4: survives start(), dropped if it comes back late
 };
 
 // --------------------------------------------------------------------------------------- sheet rows

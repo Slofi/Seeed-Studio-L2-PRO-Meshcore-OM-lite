@@ -3518,9 +3518,13 @@ static void applyConfirmed(om::ui::ConfirmKind kind, int arg, bool on, const cha
       showToast("Network forgotten.");
       break;
     case om::ui::ConfirmKind::RepeaterForget: {
-      om::rptrForget(value);
       const char* openName = om::rptr_tab::openNodeName();
-      if (value != nullptr && openName[0] && strcmp(value, openName) == 0) {
+      const bool isOpen = value != nullptr && openName[0] && strcmp(value, openName) == 0;
+      const uint8_t* openKey = isOpen ? om::rptr_tab::openNodeKey() : nullptr;
+      // S556 P3-1: forget the open repeater by its key; other rows resolve their one contact.
+      if (openKey != nullptr) om::rptrForgetKey(openKey);
+      else om::rptrForget(value);
+      if (isOpen) {
         om::rptrLogout();
         om::rptr_tab::clearSession();
       }

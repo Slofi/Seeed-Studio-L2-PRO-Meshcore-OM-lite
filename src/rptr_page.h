@@ -272,6 +272,9 @@ struct StatusCell {
 struct AnonFacts {
   bool asked = false;
   bool valid = false;       // a parseable regions reply
+  // S556 P3-6: the shared 4-per-180-s budget refused the anonymous read.
+  bool rateLimited = false;
+  uint32_t retrySec = 0;
   int regionCount = 0;
   char regions[64] = "";    // "*, si, lj" or "" when the repeater has none
   uint32_t clock = 0;

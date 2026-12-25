@@ -52,6 +52,9 @@ constexpr uint32_t requestDeadlineMs(uint32_t estMs, uint32_t extraMs, uint32_t 
   const uint32_t wanted = estMs + extraMs;
   return wanted > floorMs ? wanted : floorMs;
 }
+// S556 P3-5: the login deadline upstream's sendLogin() estimate plus kLoginExtraMs, the same rule
+// LoginMachine::begin() uses for RPTR Manage and the Ping uses for its Login step and P3-2 window.
+constexpr uint32_t loginDeadlineMs(uint32_t estMs) { return estMs + kLoginExtraMs; }
 
 // ------------------------------------------------------------------------------------------- password
 // The admin password is taken literally: printable ASCII only, and MeshCore compares it with strcmp.
@@ -60,6 +63,90 @@ constexpr uint32_t requestDeadlineMs(uint32_t estMs, uint32_t extraMs, uint32_t 
 bool passwordChar(char c);
 // Copy `src` into `out` through the filter, at most kPasswordMax characters. Returns the length.
 int passwordFilter(const char* src, char* out, size_t cap);
+
+// --------------------------------------------------------------------------------- saved passwords
+// S556 P3-1: a saved repeater password is keyed by the repeater's 32-byte public key; the name is
+// display-only. MeshCore contact names are not unique, so a name-keyed store can hand one
+// repeater's password to another advertising the same name. The NVS record is versioned: v2
+// ("RPT2") carries the key; an old v1 ("RPT1") name-keyed record is migrated ONLY when exactly one
+// repeater contact carries that name, otherwise it stays unused (never guess). An old firmware
+// rejects the v2 size/magic, so a rollback cannot misread it (and loses passwords saved in v2).
+constexpr int kRememberedMax = 4;
+constexpr uint32_t kRememberedMagicV1 = 0x52505431u;   // old name-keyed "RPT1"
+constexpr uint32_t kRememberedMagicV2 = 0x52505432u;   // key-keyed "RPT2"
+struct RememberedV1 {
+  uint32_t magic;
+  char name[kNameMax + 1];
+  char password[kPasswordMax + 1];
+};
+struct RememberedV2 {
+  uint32_t magic;
+  uint8_t key[kPubKeyBytes];
+  char name[kNameMax + 1];
+  char password[kPasswordMax + 1];
+};
+struct RepeaterNameKey {
+  char name[kNameMax + 1];
+  uint8_t key[kPubKeyBytes];
+};
+enum class RememberedLoad : uint8_t { None = 0, V1, V2 };
+enum class LegacyKeyResult : uint8_t { None = 0, Unique, NoContact, Ambiguous };
+enum class RememberedMigration : uint8_t {
+  None = 0,
+  Migrated,
+  AlreadySaved,
+  NoContact,
+  Ambiguous,
+  Full
+};
+
+// Parse one raw NVS slot. Only the exact v1/v2 sizes and magic are accepted, so neither version
+// can be misread as the other. False/None for anything else.
+RememberedLoad rememberedParseSlot(const uint8_t* raw, size_t len, RememberedV1* v1, RememberedV2* v2);
+// The migration rule: one and only one contact in the repeater list carries `name`.
+LegacyKeyResult rememberedLegacyKey(const char* name, const RepeaterNameKey* contacts, int count,
+                                    uint8_t outKey[kPubKeyBytes]);
+
+// A small accumulator for the glue's single contact-table pass (avoids a second list on the stack).
+struct LegacyKeyMatcher {
+  int matches = 0;
+  uint8_t key[kPubKeyBytes] = {};
+  void add(const uint8_t k[kPubKeyBytes]) {
+    if (matches == 0 && k != nullptr) memcpy(key, k, kPubKeyBytes);
+    ++matches;
+  }
+  LegacyKeyResult result(uint8_t out[kPubKeyBytes]) const {
+    if (matches == 0) return LegacyKeyResult::NoContact;
+    if (matches != 1) return LegacyKeyResult::Ambiguous;
+    if (out != nullptr) memcpy(out, key, kPubKeyBytes);
+    return LegacyKeyResult::Unique;
+  }
+};
+
+// The pure remembered-password table, keyed ONLY by the public key.
+class RememberedBook {
+ public:
+  RememberedV2 slots[kRememberedMax];
+  RememberedBook() { clear(); }
+
+  void clear();
+  int findKey(const uint8_t key[kPubKeyBytes]) const;
+  bool hasKey(const uint8_t key[kPubKeyBytes]) const;
+  bool passwordForKey(const uint8_t key[kPubKeyBytes], char* out, size_t cap) const;
+  // Store under the key. False when the key/name/password is empty. When all four slots are used
+  // the first record is replaced (the pre-existing rule), with its slot reported.
+  bool remember(const uint8_t key[kPubKeyBytes], const char* name, const char* password,
+                int* slotOut = nullptr);
+  bool forget(const uint8_t key[kPubKeyBytes], int* slotOut = nullptr);
+  int count() const;
+  const char* nameAt(int i) const;
+  // Load one already-read NVS slot: a v2 record is accepted in place; a v1 record is parsed into
+  // *v1Out for the caller's migration pass and never used by name directly.
+  RememberedLoad loadRaw(int slot, const uint8_t* raw, size_t len, RememberedV1* v1Out = nullptr);
+  // Migrate a v1 record to an already-proven unique key. A key already saved in v2 wins.
+  RememberedMigration migrateLegacyWithKey(int preferredSlot, const RememberedV1& old,
+                                           const uint8_t key[kPubKeyBytes], bool* wrote = nullptr);
+};
 
 // -------------------------------------------------------------------------------------------- regions
 // MeshCore's own region-name rule (RegionMap::is_name_char): '-', '$', '#', digits, or any byte at
@@ -107,6 +194,10 @@ struct Found {
   // The anonymous "regions" read (EST-360). `regionsAsked` says a query went out; `anon.valid` says
   // a parseable answer came back; `anon.valid && anon.count == 0` is a real "none".
   bool regionsAsked = false;
+  // S556 P3-6: the shared anonymous budget refused this row's regions request; the page says
+  // "rate limited, try again in N s" without transmitting.
+  bool regionsRateLimited = false;
+  uint32_t regionsRetrySec = 0;
   AnonRegions anon;
   // EST-365: the anonymous owner/name read. `nameAsked` stops a second request for the same scan;
   // the name lands in `name` when the answer comes, so the row stops saying "unnamed".

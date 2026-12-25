@@ -97,6 +97,9 @@ bool tabBarShown();
 // later ticket (a USB status line, a test) may ask it.
 bool listShowing();
 const char* openNodeName();   // the repeater the open session is about; Settings shows it too
+// S556 P3-1: the open repeater's key, or nullptr when it could not be resolved. Settings' Forget
+// uses it so a duplicate name cannot forget another contact's saved password.
+const uint8_t* openNodeKey();
 
 // Actions the shell and Settings take on the session.
 void open(const char* name);  // Nodes > Login: that repeater's page

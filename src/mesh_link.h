@@ -132,6 +132,9 @@ bool meshDmSend(int thread, const char* text);
 enum class MeshPingState : uint8_t { Idle, Sent, Replied, Timeout, Failed };
 bool meshNodePing(const char* name);
 MeshPingState meshPingState(uint32_t* rttMs, char* nameOut, size_t nameCap);
+// S556: the SNR (x4) of the frame the radio last received, for the Ping's direct-neighbour row.
+// False when the radio is not up or the reading is absent (0).
+bool meshLastRxSnr4(int8_t* out);
 
 // Trace: Mesh::createTrace() + sendDirect() along the contact's path, exactly the packet the
 // companion's CMD_SEND_TRACE_PATH builds. The result arrives through Listener::onTraceRecv.

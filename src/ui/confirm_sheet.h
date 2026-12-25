@@ -66,6 +66,8 @@ enum class ConfirmKind : uint8_t {
   // by ui/share_pos.h); `on` carries the danger flag (false = gold for a DM or private channel,
   // true = red for a channel anyone can read).
   SharePosition,
+  // S556: the Ping password field's empty entry clears the repeater's saved password.
+  PingClearPassword,
 };
 
 // Destructive answers keep the red key; non-destructive confirmations use the gold one. Turning
@@ -111,6 +113,7 @@ constexpr const char* confirmVerbFor(ConfirmKind k, bool nextOn = true) {
     case ConfirmKind::RptrSetClock:   return "Set clock";
     case ConfirmKind::RptrForgetPassword: return "Forget";
     case ConfirmKind::SharePosition:  return "Send";
+    case ConfirmKind::PingClearPassword: return "Clear";
     case ConfirmKind::WifiSwitch:
     case ConfirmKind::BtSwitch:
     case ConfirmKind::KeyboardSwitch:
@@ -198,6 +201,9 @@ inline void confirmQuestionFor(ConfirmKind k, bool nextOn, const char* value, ch
       // S546 round P: ui/share_pos.h's sharePosQuestion() already built the whole question (fresh or
       // with the fix's age) and the shell handed it in as `value`.
       snprintf(out, (size_t)cap, "%s", v);
+      break;
+    case ConfirmKind::PingClearPassword:
+      snprintf(out, (size_t)cap, "Clear the saved password for %s? The Ping will try a blank guest login.", v);
       break;
     default:
       out[0] = 0;

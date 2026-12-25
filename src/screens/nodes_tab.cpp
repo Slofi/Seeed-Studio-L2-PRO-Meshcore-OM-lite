@@ -15,8 +15,10 @@
 
 #include "map.h"
 #include "position.h"
+#include "rptr_link.h"   // S556: the repeater Ping facade and its saved-password store
 #include "screens/map_tab.h"
 #include "screens/rptr_tab.h"
+#include "tap_log.h"   // S556 round P2: [tap] coordinates are masked while a password keyboard is open
 #include "timekeeper.h"
 #include "ui/age.h"
 #include "ui/chat_layout.h"
@@ -26,6 +28,7 @@
 #include "ui/node_info.h"
 #include "ui/node_info_layout.h"
 #include "ui/node_menu.h"
+#include "ui/ping_layout.h"
 #include "ui/nodes_search.h"   // the one matching rule
 #include "ui/press_targets.h"
 #include "ui/screen_node_info.h"
@@ -103,6 +106,17 @@ static char g_nodeMenuSub[72] = "";
 static om::ui::TraceView g_nodeTrace;      // the last trace result
 static char g_nodeTraceTitle[32] = "";     // whose result it is (TraceView has no name)
 static bool g_nodeTraceOpen = false;       // the sheet is showing that trace
+// S556: the repeater Ping sheet and its shared RPTR password keyboard.
+static bool g_nodePingOpen = false;
+static char g_nodePingName[32] = "";
+static int g_nodePingScroll = 0;
+static int g_nodePingScroll0 = 0;
+static uint32_t g_nodePingSerial = 0;
+static bool g_nodePingPwKb = false;
+static bool g_nodePingPwNums = false;
+static char g_nodePingPw[om::rptr::kPasswordMax + 1] = "";
+static int g_nodePingPwLen = 0;
+static om::ui::ShiftState g_nodePingPwShift;
 static int g_nodeInfo = -1;                // node index whose full Info page is open
 static om::ui::NodeInfoModel g_nodeInfoModel;
 static int g_nodeInfoScroll = 0;           // EST-400: the Info page's body offset (0 when opened)
@@ -237,6 +251,95 @@ static void closeNodeSheets() {
   g_nodeTraceOpen = false;
 }
 
+// ------------------------------------------------------------------ S556: the Ping sheet + field
+static void pingPwWipe() {
+  memset(g_nodePingPw, 0, sizeof(g_nodePingPw));
+  g_nodePingPwLen = 0;
+}
+
+// Closing the Ping sheet cancels the wait. Packets already on the air cannot be recalled; the link
+// logs that one line (never here, and never with a password).
+static void pingSheetClose(bool cancel) {
+  if (!g_nodePingOpen) return;
+  if (cancel) om::rptrPingCancel();
+  g_nodePingOpen = false;
+  g_nodePingPwKb = false;
+  g_nodePingScroll = 0;
+  pingPwWipe();
+  drawHome();
+}
+
+static void openPingPwSheet() {
+  if (!g_nodePingOpen) return;
+  pingPwWipe();
+  g_nodePingPwNums = false;
+  g_nodePingPwShift.reset();
+  g_nodePingPwKb = true;
+  drawHome();
+}
+
+static void pingStartAgain(const char* typed) {
+  g_nodePingScroll = 0;
+  // Enter on the Ping sheet means "Ping again at once"; one Ping at a time, so a still-running
+  // Ping is stopped waiting first (packets already sent cannot be recalled; the link logs that).
+  if (om::rptrPingActive()) om::rptrPingCancel();
+  const bool started = typed != nullptr && typed[0] != 0
+                           ? om::rptrPingStartTyped(g_nodePingName, typed)
+                           : om::rptrPingStart(g_nodePingName);
+  if (!started) showToast("Ping not started: another Ping is running.");
+  g_nodePingSerial = om::rptrPingSerial();
+  drawHome();
+}
+
+// Enter / the sheet's Ping key. Non-empty: start again at once with the typed password. Empty: ask
+// the one-line confirm; Confirm forgets the saved password and starts a blank guest Ping.
+static void pingPwCommit() {
+  if (!g_nodePingPwKb) return;
+  g_nodePingPwKb = false;
+  if (g_nodePingPwLen > 0) {
+    char typed[om::rptr::kPasswordMax + 1] = "";
+    om::rptr::passwordFilter(g_nodePingPw, typed, sizeof(typed));
+    pingPwWipe();
+    pingStartAgain(typed);
+    memset(typed, 0, sizeof(typed));
+    return;
+  }
+  pingPwWipe();
+  drawHome();
+  if (s_host.askConfirm != nullptr) {
+    s_host.askConfirm(om::ui::ConfirmKind::PingClearPassword, 0, g_nodePingName, false);
+  }
+  drawHome();
+}
+
+static void pingPwCancel() {
+  if (!g_nodePingPwKb) return;
+  g_nodePingPwKb = false;
+  pingPwWipe();
+  drawHome();
+}
+
+static void openPingSheet(int node) {
+  if (node < 0 || node >= g_nodeCount) return;
+  om::MeshContact c{};
+  if (!om::meshContactByName(g_nodes[node].name, &c)) return;
+  if (c.type != om::ui::kAdvRepeater || !c.has_key) return;
+  const bool started = om::rptrPingStart(c.name);
+  if (!started) {
+    showToast("Ping not started: another Ping is running.");
+    return;
+  }
+  closeNodeSheets();
+  g_nodePingOpen = true;
+  g_nodePingScroll = 0;
+  g_nodePingPwKb = false;
+  pingPwWipe();
+  snprintf(g_nodePingName, sizeof(g_nodePingName), "%s", c.name);
+  g_nodePingSerial = om::rptrPingSerial();
+  Serial.println("[nodes] ping sheet opened");
+  drawHome();
+}
+
 static bool buildNodeInfoModel(int node, om::ui::NodeInfoModel* m) {
   if (m == nullptr || node < 0 || node >= g_nodeCount) return false;
   om::MeshContact c{};
@@ -300,6 +403,16 @@ static void buildNodesView(om::ui::NodesView& view) {
     view.menuTitle = g_nodeMenuTitle;
     view.menuSub = g_nodeMenuSub;
   }
+  if (g_nodePingOpen) {
+    view.ping = &om::rptrPingResult();
+    view.pingScroll = g_nodePingScroll;
+    view.pingPwKb = g_nodePingPwKb;
+    view.pingPwNums = g_nodePingPwNums;
+    view.pingPwShift = g_nodePingPwShift.isUpper();
+    view.pingPwCaps = g_nodePingPwShift.locked();
+    view.pingPwText = g_nodePingPw;
+    view.pingPwLen = g_nodePingPwLen;
+  }
 }
 
 // The old home screen is gone; this name is kept because every old tab switch already calls it.
@@ -352,6 +465,13 @@ static void handleNodeAction(om::ui::NodeAction action, int node) {
       }
       return;
     case om::ui::NodeAction::Ping: {
+      // S556: a REPEATER contact gets the full Ping sheet (guest login, status, telemetry,
+      // neighbours, owner, direct anonymous owner/regions, trace). Other node types keep today's
+      // one-request Ping and toast exactly as before.
+      if (known && contact.type == om::ui::kAdvRepeater && contact.has_key) {
+        openPingSheet(node);
+        return;
+      }
       const bool sent = om::meshNodePing(name);
       char text[64];
       snprintf(text, sizeof(text), sent ? "Ping sent to %s." : "Ping to %s failed.", name);
@@ -599,6 +719,78 @@ bool tap(int x, int y, bool longPress) {
     }
     return true;
   }
+  // S556: the Ping password keyboard owns every tap while it is up.
+  if (g_nodePingPwKb) {
+    const om::ui::ChatLayout g = om::ui::chatLayoutFor(
+        om::ui::l2(), true, false, g_nodePingPwNums, false, om::ui::KeyboardField::RptrPassword);
+    if (g.sheet.contains(x, y)) {
+      const om::ui::EditorKeyHit k = om::ui::editorKeyAt(
+          g, om::ui::KeyboardField::RptrPassword, g_nodePingPwNums, g_nodePingPwShift, x, y);
+      if (k.pressed) {
+        switch (k.kind) {
+          case om::ui::KeyKind::Char:
+            if (om::ui::keyboardAllowsChar(om::ui::KeyboardField::RptrPassword, k.ch) &&
+                g_nodePingPwLen < om::rptr::kPasswordMax) {
+              g_nodePingPw[g_nodePingPwLen++] = k.ch;
+              g_nodePingPw[g_nodePingPwLen] = 0;
+              g_nodePingPwShift.afterChar();
+              drawHome();
+            }
+            break;
+          case om::ui::KeyKind::Space:
+            if (om::ui::keyboardAllowsChar(om::ui::KeyboardField::RptrPassword, ' ') &&
+                g_nodePingPwLen < om::rptr::kPasswordMax) {
+              g_nodePingPw[g_nodePingPwLen++] = ' ';
+              g_nodePingPw[g_nodePingPwLen] = 0;
+              drawHome();
+            }
+            break;
+          case om::ui::KeyKind::Del:
+            if (g_nodePingPwLen > 0) {
+              g_nodePingPw[--g_nodePingPwLen] = 0;
+              drawHome();
+            }
+            break;
+          case om::ui::KeyKind::Shift:
+            g_nodePingPwShift.tap(millis());
+            drawHome();
+            break;
+          case om::ui::KeyKind::Mode:
+            g_nodePingPwNums = !g_nodePingPwNums;
+            g_nodePingPwShift.reset();
+            drawHome();
+            break;
+          case om::ui::KeyKind::Send:
+            pingPwCommit();
+            break;
+          default:
+            break;
+        }
+        return true;
+      }
+      return true;   // title line / gap inside the sheet: consumed, no act
+    }
+    pingPwCancel();   // Cancel = back unchanged
+    return true;
+  }
+  // S556: the Ping result sheet owns every tap while it is up: a Password row opens the password
+  // field; a tap outside the panel (or on its header) closes the sheet and cancels the wait.
+  if (g_nodePingOpen) {
+    const rptr::PingResult& pr = om::rptrPingResult();
+    const om::ui::PingSheetLayout g = om::ui::pingSheetLayoutFor(L, pr);
+    if (g.panel.contains(x, y)) {
+      const int row = om::ui::pingSheetRowAt(g, pr, x, y, g_nodePingScroll);
+      if (row >= 0) {
+        rptr::PingSheetRow line;
+        if (om::rptr::pingSheetLineAt(pr, row, &line) && line.passwordAction) openPingPwSheet();
+      } else {
+        pingSheetClose(true);   // header / panel gap: close + cancel
+      }
+    } else {
+      pingSheetClose(true);
+    }
+    return true;
+  }
   // 2026-11-15 (S508): the search sheet owns every tap while it is up. A key applies; the sheet's X
   // clears; anything else inside the sheet (its title line, a 2 px gap) does nothing; a tap ABOVE the
   // sheet closes it and is SPENT, the chat's own overlay rule (EST-339), so nothing behind the
@@ -686,6 +878,28 @@ ui::PressTarget pressTarget(int x, int y) {
     }
     return t;
   }
+  // S556: the Ping password keyboard and the Ping sheet own the pressed look too.
+  if (g_nodePingPwKb) {
+    const om::ui::ChatLayout g = om::ui::chatLayoutFor(
+        om::ui::l2(), true, false, g_nodePingPwNums, false, om::ui::KeyboardField::RptrPassword);
+    return om::ui::pressTargetForKeypad(g, g_nodePingPwNums, x, y,
+                                        om::ui::KeyboardField::RptrPassword, g_nodePingPwShift);
+  }
+  if (g_nodePingOpen) {
+    const rptr::PingResult& pr = om::rptrPingResult();
+    const om::ui::PingSheetLayout g = om::ui::pingSheetLayoutFor(L, pr);
+    if (g.panel.contains(x, y)) {
+      const int row = om::ui::pingSheetRowAt(g, pr, x, y, g_nodePingScroll);
+      if (row >= 0) {
+        rptr::PingSheetRow line;
+        if (om::rptr::pingSheetLineAt(pr, row, &line) && line.passwordAction) {
+          t.kind = om::ui::PressKind::Row;
+          t.rect = om::ui::pingSheetRowRect(g, pr, row, g_nodePingScroll).intersect(g.body);
+        }
+      }
+    }
+    return t;
+  }
   // 2026-11-15 (S508): the search sheet's keys and its X are the pressed look's targets; anything else
   // in the sheet is consumed (it does nothing), and a tap above it only closes it.
   if (g_nodeSearchKb) {
@@ -729,10 +943,13 @@ ui::PressTarget pressTarget(int x, int y) {
 }
 
 bool overlayOpen() {
-  return g_nodeInfo >= 0 || g_nodeMenu >= 0 || g_nodeTraceOpen || g_nodeSearchKb;
+  return g_nodeInfo >= 0 || g_nodeMenu >= 0 || g_nodeTraceOpen || g_nodeSearchKb ||
+         g_nodePingOpen || g_nodePingPwKb;
 }
 
-bool modalOpen() { return g_nodeMenu >= 0 || g_nodeTraceOpen || g_nodeSearchKb; }
+bool modalOpen() {
+  return g_nodeMenu >= 0 || g_nodeTraceOpen || g_nodeSearchKb || g_nodePingOpen || g_nodePingPwKb;
+}
 
 // EST-417: one arrow press scrolls this screen one row, clamped by the SAME rule a finger's release
 // applies (ui/layout.h listSnapScroll) and by this screen's own ceiling. `dir` is +1 for the row
@@ -741,6 +958,17 @@ bool modalOpen() { return g_nodeMenu >= 0 || g_nodeTraceOpen || g_nodeSearchKb; 
 // never routes an arrow here while one is up, and this refuses anyway. No give: a key has no finger.
 void scrollByRow(int dir) {
   if (g_nodeMenu >= 0 || g_nodeTraceOpen) return;
+  if (g_nodePingOpen) {
+    if (g_nodePingPwKb) return;
+    const rptr::PingResult& pr = om::rptrPingResult();
+    const om::ui::PingSheetLayout g = om::ui::pingSheetLayoutFor(om::ui::l2(), pr);
+    const int next = om::ui::listSnapScroll(
+        g_nodePingScroll + dir * (int)om::ui::kPingSheetRowH, g.maxScroll);
+    if (next == g_nodePingScroll) return;
+    g_nodePingScroll = next;
+    drawHome();
+    return;
+  }
   if (g_nodeInfo >= 0) {
     const om::ui::NodeInfoLayout nl = om::ui::nodeInfoLayoutFor(om::ui::l2());
     const int maxScroll = om::ui::nodeInfoMaxScroll(om::ui::nodeInfoLineCount(g_nodeInfoModel), nl);
@@ -824,6 +1052,7 @@ void setTrace(const ui::TraceView& tv, const char* title) {
 void beginDrag() {
   g_nodeScroll0 = g_nodeScroll;
   g_nodeInfoScroll0 = g_nodeInfoScroll;   // EST-400: the Info page's own drag base
+  g_nodePingScroll0 = g_nodePingScroll;   // S556: the Ping sheet's own drag base
   // EST-414: a new gesture starts inside the list's bounds. releaseSnap() clears this too, so this is
   // only the belt for an interrupted gesture (a screen change before the finger lifts); without it a
   // stale true would keep the next refresh from snapping a stretch that no finger is holding.
@@ -862,30 +1091,85 @@ bool closeSheetAwayFrom(int x, int y) {
   // EST-342: a press outside the Nodes long-press sheet closes it and spends its gesture, the same
   // rule the chat overlays follow, so nothing behind the sheet is scrolled or tapped.
   if (!visible()) return false;
+  // S556: the Ping password keyboard is Cancel on the PRESS (the typed text is wiped, the Ping
+  // result stays unchanged); a press outside the Ping sheet closes it and cancels the wait.
+  if (g_nodePingPwKb) {
+    const om::ui::ChatLayout g = om::ui::chatLayoutFor(
+        om::ui::l2(), true, false, g_nodePingPwNums, false, om::ui::KeyboardField::RptrPassword);
+    if (!om::ui::chatSheetClosesAt(g, x, y)) return false;
+    // S556 round P2: capture before closing, while the password keyboard is still open.
+    const bool tapMasked = om::tapLogMasked();
+    g_nodePingPwKb = false;
+    pingPwWipe();
+    drawHome();
+    if (tapMasked) {
+      Serial.println("[tap] (password keyboard) away from the ping password keyboard: cancelled, gesture spent");
+    } else {
+      Serial.printf("[tap] %d,%d away from the ping password keyboard: cancelled, gesture spent\n", x, y);
+    }
+    return true;
+  }
+  if (g_nodePingOpen) {
+    const rptr::PingResult& pr = om::rptrPingResult();
+    const om::ui::PingSheetLayout g = om::ui::pingSheetLayoutFor(om::ui::l2(), pr);
+    if (g.panel.contains(x, y)) return false;
+    const bool tapMasked = om::tapLogMasked();
+    pingSheetClose(true);
+    if (tapMasked) {
+      Serial.println("[tap] (password keyboard) away from the ping sheet: closed, wait cancelled, gesture spent");
+    } else {
+      Serial.printf("[tap] %d,%d away from the ping sheet: closed, wait cancelled, gesture spent\n", x, y);
+    }
+    return true;
+  }
   // S542 X4 (R8): the search keyboard sheet follows the same Cancel-on-PRESS rule. A press above
   // the sheet closes it (the filter stays) and spends the gesture.
   if (g_nodeSearchKb) {
     const om::ui::ChatLayout g = searchLayout();
     if (!om::ui::chatSheetClosesAt(g, x, y)) return false;
+    const bool tapMasked = om::tapLogMasked();
     g_nodeSearchKb = false;
     g_nodeSearchAccentRow = -1;
     g_nodeSearchAccentCol = -1;
     g_nodeSearchAccentCp = 0;
     drawHome();
-    Serial.printf("[tap] %d,%d away from the search keyboard: closed, gesture spent\n", x, y);
+    if (tapMasked) {
+      Serial.println("[tap] (password keyboard) away from the search keyboard: closed, gesture spent");
+    } else {
+      Serial.printf("[tap] %d,%d away from the search keyboard: closed, gesture spent\n", x, y);
+    }
     return true;
   }
   if (g_nodeMenu < 0 && !g_nodeTraceOpen) return false;
   om::ui::NodesView sheet;
   buildNodesView(sheet);
   if (om::ui::nodeSheetPanel(sheet).contains(x, y)) return false;
+  const bool tapMasked = om::tapLogMasked();
   closeNodeSheets();
   drawHome();
-  Serial.printf("[tap] %d,%d away from the node sheet: closed, gesture spent\n", x, y);
+  if (tapMasked) {
+    Serial.println("[tap] (password keyboard) away from the node sheet: closed, gesture spent");
+  } else {
+    Serial.printf("[tap] %d,%d away from the node sheet: closed, gesture spent\n", x, y);
+  }
   return true;
 }
 
 void dragMove(int dy, uint32_t& lastRender) {
+  if (g_nodePingPwKb) return;
+  if (g_nodePingOpen) {
+    const rptr::PingResult& pr = om::rptrPingResult();
+    const om::ui::PingSheetLayout g = om::ui::pingSheetLayoutFor(om::ui::l2(), pr);
+    const int next = om::ui::listGiveScroll(g_nodePingScroll0, dy, g.maxScroll);
+    if (next != g_nodePingScroll) {
+      g_nodePingScroll = next;
+      if (millis() - lastRender > 60) {
+        lastRender = millis();
+        drawHome();
+      }
+    }
+    return;
+  }
   if (g_nodeInfo >= 0) {
     // EST-400: the Info page's rows scroll with the finger once they do not fit the body (a
     // ninth row is one field away), through the same give rule as every other list.
@@ -916,6 +1200,16 @@ void dragMove(int dy, uint32_t& lastRender) {
 }
 
 void releaseSnap(bool dragging) {
+  if (g_nodePingPwKb) return;
+  if (g_nodePingOpen) {
+    const rptr::PingResult& pr = om::rptrPingResult();
+    const om::ui::PingSheetLayout g = om::ui::pingSheetLayoutFor(om::ui::l2(), pr);
+    const int clamped = om::ui::listSnapScroll(g_nodePingScroll, g.maxScroll);
+    const bool changed = clamped != g_nodePingScroll;
+    g_nodePingScroll = clamped;
+    if (dragging || changed) drawHome();
+    return;
+  }
   // The Info page's scroll snaps its give back the same way, and its last drawn position is
   // always painted here too (the drag may not have drawn in the last 60 ms).
   if (g_nodeInfo >= 0) {
@@ -937,6 +1231,48 @@ void releaseSnap(bool dragging) {
     g_nodeScroll = clamped;
     if (dragging || changed) drawHome();
   }
+}
+
+// ------------------------------------------------------------------ S556: Ping public hooks
+bool pingPwOpen() { return g_nodePingPwKb; }
+
+void pingPwText(char c) {
+  if (!g_nodePingPwKb || c == 0) return;
+  if (!om::ui::keyboardAllowsChar(om::ui::KeyboardField::RptrPassword, c)) return;
+  if (g_nodePingPwLen >= om::rptr::kPasswordMax) return;
+  g_nodePingPw[g_nodePingPwLen++] = c;
+  g_nodePingPw[g_nodePingPwLen] = 0;
+  g_nodePingPwShift.afterChar();
+  drawHome();
+}
+
+void pingPwBackspace() {
+  if (!g_nodePingPwKb) return;
+  if (g_nodePingPwLen > 0) {
+    g_nodePingPw[--g_nodePingPwLen] = 0;
+    drawHome();
+  }
+}
+
+void pingPwConfirm() { pingPwCommit(); }
+void pingPwClose() { pingPwCancel(); }
+
+void pumpPing() {
+  if (!g_nodePingOpen) return;
+  const uint32_t serial = om::rptrPingSerial();
+  if (serial == g_nodePingSerial) return;
+  g_nodePingSerial = serial;
+  const rptr::PingResult& pr = om::rptrPingResult();
+  const om::ui::PingSheetLayout g = om::ui::pingSheetLayoutFor(om::ui::l2(), pr);
+  g_nodePingScroll = om::ui::pingSheetScrollClamp(g_nodePingScroll, g.maxScroll);
+  drawHome();
+}
+
+void pingClearPasswordConfirmed(const char* name) {
+  if (name == nullptr || name[0] == 0) return;
+  om::rptrPingForgetSavedPassword(name);   // the same store RPTR Manage uses; no text logged
+  showToast("Saved password cleared.");
+  if (g_nodePingOpen && strcmp(g_nodePingName, name) == 0) pingStartAgain(nullptr);
 }
 
 }  // namespace nodes_tab

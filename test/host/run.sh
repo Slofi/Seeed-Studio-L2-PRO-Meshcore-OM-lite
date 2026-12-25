@@ -116,7 +116,8 @@ BIN79="$(mktemp /tmp/om-lite-s542x3.XXXXXX)"
 BIN80="$(mktemp /tmp/om-lite-s542x4.XXXXXX)"
 BIN81="$(mktemp /tmp/om-lite-s546share.XXXXXX)"
 BIN82="$(mktemp /tmp/om-lite-s546wrap.XXXXXX)"
-trap 'rm -f "$BIN" "$BIN2" "$BIN3" "$BIN4" "$BIN5" "$BIN6" "$BIN7" "$BIN8" "$BIN9" "$BIN10" "$BIN11" "$BIN12" "$BIN13" "$BIN14" "$BIN15" "$BIN16" "$BIN17" "$BIN18" "$BIN19" "$BIN20" "$BIN21" "$BIN22" "$BIN23" "$BIN24" "$BIN25" "$BIN26" "$BIN27" "$BIN28" "$BIN29" "$BIN30" "$BIN31" "$BIN32" "$BIN33" "$BIN34" "$BIN35" "$BIN36" "$BIN37" "$BIN38" "$BIN39" "$BIN40" "$BIN41" "$BIN42" "$BIN43" "$BIN44" "$BIN45" "$BIN46" "$BIN47" "$BIN48" "$BIN49" "$BIN50" "$BIN51" "$BIN52" "$BIN53" "$BIN54" "$BIN55" "$BIN56" "$BIN57" "$BIN58" "$BIN59" "$BIN60" "$BIN61" "$BIN62" "$BIN63" "$BIN64" "$BIN65" "$BIN66" "$BIN67" "$BIN68" "$BIN69" "$BIN70" "$BIN71" "$BIN72" "$BIN73" "$BIN74" "$BIN75" "$BIN75R" "$BIN75D" "$BIN75S" "$BIN75T" "$BIN75K" "$BIN75Q" "$BIN76" "$BIN77" "$BIN78" "$BIN79" "$BIN80" "$BIN81" "$BIN82"' EXIT
+BIN83="$(mktemp /tmp/om-lite-s556ping.XXXXXX)"
+trap 'rm -f "$BIN" "$BIN2" "$BIN3" "$BIN4" "$BIN5" "$BIN6" "$BIN7" "$BIN8" "$BIN9" "$BIN10" "$BIN11" "$BIN12" "$BIN13" "$BIN14" "$BIN15" "$BIN16" "$BIN17" "$BIN18" "$BIN19" "$BIN20" "$BIN21" "$BIN22" "$BIN23" "$BIN24" "$BIN25" "$BIN26" "$BIN27" "$BIN28" "$BIN29" "$BIN30" "$BIN31" "$BIN32" "$BIN33" "$BIN34" "$BIN35" "$BIN36" "$BIN37" "$BIN38" "$BIN39" "$BIN40" "$BIN41" "$BIN42" "$BIN43" "$BIN44" "$BIN45" "$BIN46" "$BIN47" "$BIN48" "$BIN49" "$BIN50" "$BIN51" "$BIN52" "$BIN53" "$BIN54" "$BIN55" "$BIN56" "$BIN57" "$BIN58" "$BIN59" "$BIN60" "$BIN61" "$BIN62" "$BIN63" "$BIN64" "$BIN65" "$BIN66" "$BIN67" "$BIN68" "$BIN69" "$BIN70" "$BIN71" "$BIN72" "$BIN73" "$BIN74" "$BIN75" "$BIN75R" "$BIN75D" "$BIN75S" "$BIN75T" "$BIN75K" "$BIN75Q" "$BIN76" "$BIN77" "$BIN78" "$BIN79" "$BIN80" "$BIN81" "$BIN82" "$BIN83"' EXIT
 g++ -std=c++17 -Wall -Wextra -Werror -O2 -I ../../src test_layout.cpp -o "$BIN"
 "$BIN"
 # Migration (EST-340): identity bytes, the 16-byte -> 32-byte channel secret mapping, the
@@ -554,6 +555,12 @@ g++ -std=c++17 -Wall -Wextra -Werror -O2 -I ../../src test_est397.cpp ../../src/
 "$BIN53"
 python3 -B test_est397.py
 
+# S556 round P2: no password in the tap log. Every coordinate-printing [tap] line (and the CardKB
+# key-code line) must sit in the else of a positive om::tapLogMasked() guard whose true branch prints
+# "[tap] (password keyboard)" with no coordinates; coordinates stay for every other screen. The scan
+# proves itself on six unsafe snippets before it reads the tree.
+python3 -B test_tap_log.py
+
 # EST-399: the serious UI sweep findings. One "tap again" arm PER ROW (arm A, tap B -> B is armed and
 # not forgotten; the window; the wrap; the label and the tap ask the same function), the pressed plate
 # of the RPTR page's card key and banner button at EVERY scroll (the same helper the hit test uses,
@@ -902,3 +909,14 @@ g++ -std=c++17 -Wall -Wextra -Werror -O2 -I ../../src test_s546_wrap.cpp \
   ../../src/ui/chat_layout.cpp ../../src/ui/text_wrap.cpp ../../src/ui/notice_panel.cpp \
   -o "$BIN82"
 "$BIN82"
+
+# S556: the repeater Ping (guest login + anonymous info) and the RPTR password entry. Pure C++:
+# the strict 13-in-16 LOGIN_OK parse and role names, every answer parser (telemetry, neighbours,
+# owner, anonymous owner/regions, trace plan + labels), the step machine (login ok / no answer /
+# rate limited / no direct route), the honest top line, the password save/prominence/clear rules,
+# the 4-per-180-s anonymous budget, the one-row-per-region sheet and the scrollable layout.
+# S556 round P2 adds the password-field rule the [tap] log mask uses (chat_layout.cpp).
+g++ -std=c++17 -Wall -Wextra -Werror -O2 -I ../../src test_s556.cpp \
+  ../../src/rptr_ping.cpp ../../src/rptr_model.cpp ../../src/ui/chat_layout.cpp \
+  ../../src/timekeeper.cpp -o "$BIN83"
+"$BIN83"

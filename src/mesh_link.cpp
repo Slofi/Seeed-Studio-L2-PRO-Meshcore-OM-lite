@@ -836,6 +836,10 @@ class OmListener : public MyMesh::Listener {
   void onTraceRecv(mesh::Packet* pkt, uint32_t tag, uint32_t auth_code, uint8_t flags,
                    const uint8_t* path_snrs, const uint8_t* path_hashes,
                    uint8_t path_len) override {
+    // S556: the repeater Ping's own out-and-back trace is matched by its random tag here; it
+    // never opens the Nodes trace sheet.
+    const int finalSnr4 = pkt ? (int)lroundf(pkt->getSNR() * 4.0f) : 0;
+    if (rptrOnTrace(tag, flags, path_snrs, path_hashes, path_len, finalSnr4)) return;
     (void)tag;
     (void)auth_code;
     const uint8_t path_sz = (uint8_t)(flags & 0x03);
@@ -2810,6 +2814,16 @@ bool meshLinkSend(int channelIdx, const char* text) {
 // EST-365: the numbers `radio` and Settings > About show. Every field is upstream's own counter;
 // nothing here is estimated. The boosted-gain value is a chip register read (0x08AC), not a cached
 // preference, so a stored value that never reached the chip cannot lie.
+bool meshLastRxSnr4(int8_t* out) {
+  if (out == nullptr) return false;
+  *out = 0;
+  if (!s_ready) return false;
+  const int v = (int)lroundf(radio_driver.getLastSNR() * 4.0f);
+  if (v == 0) return false;
+  *out = (int8_t)v;
+  return true;
+}
+
 bool meshRadioStats(radio::UpstreamCounters* out) {
   if (out == nullptr) return false;
   *out = radio::UpstreamCounters();

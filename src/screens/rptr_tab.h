@@ -68,6 +68,9 @@ void releaseSnap(bool dragging);
 
 // State the shell reads. Kept behind accessors because it is the tab's own.
 bool keyboardOpen();      // the keyboard sheet covers the tab bar and the gear
+// S556 round P2: the open keyboard edits a password (RPTR Manage/Admin login). The console reuses
+// WifiPassword's key table with secret off, so it is not a password keyboard and keeps its coords.
+bool keyboardPassword();
 // EST-412: the CardKB drives the open sheet through the same functions its own on-screen keys do.
 // Each returns false when the sheet is not open (or the field refuses the character), so a key
 // pressed at the wrong moment changes nothing. Confirm is the sheet's Send/OK.

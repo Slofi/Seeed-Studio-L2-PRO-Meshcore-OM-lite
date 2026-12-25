@@ -14,6 +14,7 @@
 #include "ui/layout.h"
 #include "ui/nodes_header.h"
 #include "ui/nodes_search.h"   // the one matching rule and the sheet's "3 of 31"
+#include "ui/ping_sheet.h"   // S556: the Ping result sheet and its shared password field
 #include "ui/scroll_indicator.h"
 #include "ui/theme.h"
 
@@ -256,6 +257,9 @@ void nodesScreenDraw(const NodesView& view) {
   drawStatusBar(d, L, view.status);
   drawTabBar(d, L, view.tabs);
   drawNodeSheet(d, view);   // over the tab bar, like the chat's message sheet
+  // S556: the Ping result sheet, then its shared password keyboard over it.
+  if (view.ping != nullptr) drawPingSheet(d, view);
+  if (view.pingPwKb) drawPingPwSheet(d, view);
   // 2026-11-15 (S508): the search sheet, over everything (it replaces the tab bar while it is up). The
   // node sheet and the search cannot be open together: opening the search closes the sheet.
   if (view.searchKb) drawSearchSheet(d, view);

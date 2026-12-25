@@ -103,6 +103,11 @@ int keyboardMaxBytes(KeyboardField field);           // 0 for Chat (its own draf
 bool keyboardAcceptsBytes(KeyboardField field, int usedBytes, int addBytes);
 bool keyboardAccents(KeyboardField field);           // the s/c/z long press
 bool keyboardEmoji(KeyboardField field);             // the smiley key / emoji page
+// S556 round P2: true when this field holds a password and its keyboard must never be echoed to
+// the log. RptrPassword is always a password; WifiPassword is one when the caller says so (the
+// RPTR console reuses its printable-ASCII key table with secret off, so that editor is not a
+// password keyboard). Base64Key is a channel key, not a password.
+bool keyboardFieldPassword(KeyboardField field, bool secret);
 
 // The four key rows of the sheet: 10/9/9/5 keys in letters, 10/10/10/5 in numbers on the CHAT field
 // (EST-406 removed the Send key); every other field keeps its Send key. Labels are the device

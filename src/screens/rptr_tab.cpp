@@ -21,6 +21,7 @@
 #include "rptr_page.h"
 #include "screens/sound_events.h"
 #include "screens/toasts.h"
+#include "tap_log.h"   // S556 round P2: [tap] coordinates are masked while a password keyboard is open
 #include "timekeeper.h"
 #include "ui/age.h"
 #include "ui/chat_layout.h"
@@ -1888,6 +1889,10 @@ void beginDrag() {
 void endPickerDrag() { g_rptrPickDragging = false; }
 
 bool keyboardOpen() { return g_rptrOsk; }
+bool keyboardPassword() {
+  if (!g_rptrOsk) return false;
+  return om::ui::keyboardFieldPassword((om::ui::KeyboardField)g_rptrField, g_rptrSecret);
+}
 // EST-412: the CardKB's four doors. Each is the on-screen path itself (rptrAppendText,
 // composeBackspace/the secret length, rptrSheetCommit, the tap above the sheet), so the two input
 // devices cannot drift apart; the draw is the same drawRptrTab() a tap does.
@@ -1929,10 +1934,16 @@ bool closeSheetAwayFrom(int x, int y) {
   const om::ui::ChatLayout g = om::ui::chatLayoutFor(
       om::ui::l2(), true, false, g_rptrNums, false, (om::ui::KeyboardField)g_rptrField);
   if (!om::ui::chatSheetClosesAt(g, x, y)) return false;
+  // S556 round P2: capture before closing, while the password keyboard is still open.
+  const bool tapMasked = om::tapLogMasked();
   g_rptrOsk = false;
   rptrAccentReset();
   drawRptrTab();
-  Serial.printf("[tap] %d,%d away from the repeater keyboard: closed, gesture spent\n", x, y);
+  if (tapMasked) {
+    Serial.println("[tap] (password keyboard) away from the repeater keyboard: closed, gesture spent");
+  } else {
+    Serial.printf("[tap] %d,%d away from the repeater keyboard: closed, gesture spent\n", x, y);
+  }
   return true;
 }
 

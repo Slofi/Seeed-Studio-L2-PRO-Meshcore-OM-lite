@@ -98,6 +98,19 @@ void scrollByRow(int dir);
 // heared'". The magnifier is the header row's right end; the field is the row itself; the sheet is the
 // app's one keyboard (ui/chat_layout.h's NodeSearch field). The filter applies as each letter arrives,
 // so nothing is ever "submitted".
+// --- S556: the Ping sheet + its shared RPTR password keyboard --------------------------------
+// `pumpPing()` is the shell's once-per-pass watch on rptrPingSerial(); it redraws only while the
+// sheet is open and the result changed. `pingPwOpen()` routes the CardKB keys to the password field.
+bool pingPwOpen();
+void pingPwText(char c);
+void pingPwBackspace();
+void pingPwConfirm();   // Enter = Ping again at once with the typed password (or empty confirm)
+void pingPwClose();     // Cancel = back unchanged, typed password wiped
+void pumpPing();
+// The one-line confirm's answer (Clear the saved password for <name>): forget it, then start a
+// blank guest Ping again.
+void pingClearPasswordConfirmed(const char* name);
+
 bool searchOpen();          // the header row is a field
 bool searchKbOpen();        // the keyboard sheet is up (the shell routes CardKB keys here while true)
 void searchChar(char c);    // one character from the sheet or the CardKB

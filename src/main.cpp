@@ -38,6 +38,7 @@
 #include "rptr_model.h"   // EST-358: the row table, the CLI line builders, the parsers
 #include "screen_change.h"
 #include "screen_idle.h"   // EST-405: the screen auto-off timer and its two saved values
+#include "tap_log.h"      // S556 round P2: tapLogMasked(), the no-password-in-the-tap-log rule
 #include "target.h"
 #include "timekeeper.h"
 #include "touch_gate.h"
@@ -2659,6 +2660,21 @@ static om::ui::KeyboardField settingsEditField() {
   return om::ui::settingsEditorField(g_setEditor);
 }
 
+// S556 round P2: true while ANY password keyboard is open: the Settings Wi-Fi passphrase editor,
+// the RPTR Manage/Admin password sheet, or the Ping password sheet. Every [tap] line that prints a
+// coordinate and the CardKB key-code line check this before logging, because a tap coordinate plus
+// the known keyboard layout reveals the typed password in the USB log. The RPTR console reuses
+// WifiPassword's key table with secret off and is not a password (keyboardFieldPassword).
+bool om::tapLogMasked() {
+  if (g_settings && g_setEditor != om::ui::SettingsEditor::None &&
+      om::ui::keyboardFieldPassword(settingsEditField(), true)) {
+    return true;
+  }
+  if (om::nodes_tab::pingPwOpen()) return true;
+  if (om::rptr_tab::keyboardPassword()) return true;
+  return false;
+}
+
 static char* settingsEditBuf() { return g_setPage == SetPage::ChanKey ? g_keyText : g_editBuf; }
 
 static bool settingsEditAppendBytes(const char* bytes, int n) {
@@ -3559,6 +3575,11 @@ static void applyConfirmed(om::ui::ConfirmKind kind, int arg, bool on, const cha
       // S542 X2: Nodes > long-press menu > Reset path (gold Reset; nothing is deleted).
       om::nodes_tab::resetPathConfirmed(value);
       break;
+    case om::ui::ConfirmKind::PingClearPassword:
+      // S556: the Ping password field's empty entry, confirmed: forget the saved password and
+      // start a blank (guest) Ping again.
+      om::nodes_tab::pingClearPasswordConfirmed(value);
+      break;
     case om::ui::ConfirmKind::SharePosition:
       // S546 round P: the GPS position share the popup asked about. The message appearing in the
       // chat is the feedback; on failure chatSendOnOpenChat plays the Error sound, like a typed
@@ -3670,7 +3691,11 @@ static bool settingsOverlayPressAway(int x, int y) {
     if (!om::ui::settingsOutsidePanel(L.selPanel, x, y)) return false;
     g_setSelOpen = false;
     drawSettings();
-    Serial.printf("[tap] %d,%d away from the settings selector: closed, gesture spent\n", x, y);
+    if (om::tapLogMasked()) {
+      Serial.println("[tap] (password keyboard) away from the settings selector: closed, gesture spent");
+    } else {
+      Serial.printf("[tap] %d,%d away from the settings selector: closed, gesture spent\n", x, y);
+    }
     return true;
   }
   if (g_posChoice) {
@@ -3678,7 +3703,11 @@ static bool settingsOverlayPressAway(int x, int y) {
     if (!om::ui::settingsOutsidePanel(c.panel, x, y)) return false;
     g_posChoice = false;
     drawSettings();
-    Serial.printf("[tap] %d,%d away from the position choice: cancelled, gesture spent\n", x, y);
+    if (om::tapLogMasked()) {
+      Serial.println("[tap] (password keyboard) away from the position choice: cancelled, gesture spent");
+    } else {
+      Serial.printf("[tap] %d,%d away from the position choice: cancelled, gesture spent\n", x, y);
+    }
     return true;
   }
   if (g_setEditor != om::ui::SettingsEditor::None) {
@@ -3686,8 +3715,13 @@ static bool settingsOverlayPressAway(int x, int y) {
         om::ui::l2(), true, false, g_setEditNums, false, settingsEditField());
     if (!om::ui::chatSheetClosesAt(kg, x, y)) return false;
     if (om::ui::settingsBackHit(v, x, y) || om::ui::settingsTitleActionHit(v, x, y)) return false;
+    const bool tapMasked = om::tapLogMasked();
     settingsBack();
-    Serial.printf("[tap] %d,%d away from the settings keyboard: cancelled, gesture spent\n", x, y);
+    if (tapMasked) {
+      Serial.println("[tap] (password keyboard) away from the settings keyboard: cancelled, gesture spent");
+    } else {
+      Serial.printf("[tap] %d,%d away from the settings keyboard: cancelled, gesture spent\n", x, y);
+    }
     return true;
   }
   return false;
@@ -4569,7 +4603,13 @@ static void pressArmAt(int x, int y) {
 }
 
 static void handleTap(int x, int y, bool longPress) {
-  Serial.printf("[tap] %d,%d\n", x, y);
+  // S556 round P2: never print a coordinate while a password keyboard is open; the tap position
+  // plus the known laid-out keys is the password. Every other screen keeps its coordinate line.
+  if (om::tapLogMasked()) {
+    Serial.println("[tap] (password keyboard)");
+  } else {
+    Serial.printf("[tap] %d,%d\n", x, y);
+  }
   om::sounds::playClick();
 
   // S542 X1: THE one confirm sheet is the topmost layer on every screen. A release on one of its
@@ -4693,6 +4733,7 @@ static bool redrawCurrentScreen() {
 // the chat behind the composer.
 static bool textFieldOpen() {
   if (g_settings) return g_setEditor != om::ui::SettingsEditor::None;
+  if (g_tab == 0) return om::nodes_tab::pingPwOpen();
   if (g_tab == 1) return g_kb.open;
   if (g_tab == 3) return om::rptr_tab::keyboardOpen();
   return false;
@@ -4864,7 +4905,23 @@ static void cardKbKey(uint8_t code) {
   // gesture while the on-screen keys keep their tick.
   if (k.action == om::cardkb::Action::Ignored) {
     ++g_kbIgnored;
-    Serial.printf("[kb] ignored code 0x%02X (%lu)\n", (unsigned)code, (unsigned long)g_kbIgnored);
+    // S556 round P2: a key code is never printed while a password field has focus.
+    if (om::tapLogMasked()) {
+      Serial.printf("[kb] ignored code (password keyboard) (%lu)\n", (unsigned long)g_kbIgnored);
+    } else {
+      Serial.printf("[kb] ignored code 0x%02X (%lu)\n", (unsigned)code, (unsigned long)g_kbIgnored);
+    }
+    return;
+  }
+  // S556: the Ping password field, through the same shared RPTR password rules the sheet uses.
+  if (g_tab == 0 && !g_settings && om::nodes_tab::pingPwOpen()) {
+    switch (k.action) {
+      case om::cardkb::Action::Char:      om::nodes_tab::pingPwText(k.ch); break;
+      case om::cardkb::Action::Backspace: om::nodes_tab::pingPwBackspace(); break;
+      case om::cardkb::Action::Enter:     om::nodes_tab::pingPwConfirm(); break;
+      case om::cardkb::Action::Esc:       om::nodes_tab::pingPwClose(); break;
+      default:                            break;
+    }
     return;
   }
   // S542 X1: the one confirm sheet owns the keyboard while it is open. Enter = Confirm, Esc =
@@ -5342,6 +5399,12 @@ void loop() {
     om::rptr_tab::pump();
     om::radio::addPart(om::radio::Part::Rptr, micros() - t);
   }
+  // S556: the repeater Ping sheet redraws as answers arrive (the link bumps its serial per step).
+  {
+    const uint32_t t = micros();
+    om::nodes_tab::pumpPing();
+    om::radio::addPart(om::radio::Part::Rptr, micros() - t);
+  }
   // EST-365: sample the chip's noise floor every few seconds. It is upstream's own value; the
   // radio_stats window keeps the min/avg over the last three minutes.
   {
@@ -5666,11 +5729,21 @@ void loop() {
           } else if (g_drag) {
             // EST-S517-touch: a release dropped because the gesture became a drag used to print
             // nothing at all. One short line, coordinates only (rule 9, never message text).
-            Serial.printf("[tap] %d,%d ignored: drag (%d sample(s), last %d,%d)\n", (int)g_sx,
-                          (int)g_sy, g_tap.samples, g_tap.lastX, g_tap.lastY);
+            // S556 round P2: on a password keyboard the coordinates stay out of the log.
+            if (om::tapLogMasked()) {
+              Serial.printf("[tap] (password keyboard) ignored: drag (%d sample(s))\n", g_tap.samples);
+            } else {
+              Serial.printf("[tap] %d,%d ignored: drag (%d sample(s), last %d,%d)\n", (int)g_sx,
+                            (int)g_sy, g_tap.samples, g_tap.lastX, g_tap.lastY);
+            }
           } else if (!g_drag && !g_acted) {
-            Serial.printf("[tap] %d,%d ignored: %d sample(s), last %d,%d (flick, not a tap)\n",
-                          (int)g_sx, (int)g_sy, g_tap.samples, g_tap.lastX, g_tap.lastY);
+            if (om::tapLogMasked()) {
+              Serial.printf("[tap] (password keyboard) ignored: %d sample(s) (flick, not a tap)\n",
+                            g_tap.samples);
+            } else {
+              Serial.printf("[tap] %d,%d ignored: %d sample(s), last %d,%d (flick, not a tap)\n",
+                            (int)g_sx, (int)g_sy, g_tap.samples, g_tap.lastX, g_tap.lastY);
+            }
           }
         }
         // EST-348/367: a pull PAST the oldest message the view holds asks the chat's own log for the
@@ -5796,7 +5869,11 @@ void loop() {
       g_drag = true;
       g_acted = true;
       redrawCurrentScreen();   // the frame without the toast
-      Serial.printf("[tap] %d,%d dismissed the toast, gesture spent\n", (int)x, (int)y);
+      if (om::tapLogMasked()) {
+        Serial.println("[tap] (password keyboard) dismissed the toast, gesture spent");
+      } else {
+        Serial.printf("[tap] %d,%d dismissed the toast, gesture spent\n", (int)x, (int)y);
+      }
     }
     // S542 X1: THE confirm sheet owns every press while it is open. A press outside its two keys is
     // Cancel and is consumed on the PRESS (the whole gesture is spent; nothing behind it is held,
@@ -5805,13 +5882,18 @@ void loop() {
       const om::ui::ConfirmSheetLayout m =
           om::ui::confirmSheetLayoutFor(om::ui::kScreenW, om::ui::kScreenH);
       if (om::ui::confirmCancelOnPress(m, x, y)) {
+        const bool tapMasked = om::tapLogMasked();
         g_ask.close();
-        Serial.printf("[tap] %d,%d away from the confirm sheet: cancelled, gesture spent\n", (int)x,
-                      (int)y);
         g_spent = true;
         g_drag = true;
         g_acted = true;
         redrawCurrentScreen();
+        if (tapMasked) {
+          Serial.println("[tap] (password keyboard) away from the confirm sheet: cancelled, gesture spent");
+        } else {
+          Serial.printf("[tap] %d,%d away from the confirm sheet: cancelled, gesture spent\n", (int)x,
+                        (int)y);
+        }
       }
     }
     // S542 X4 (R8): Settings overlays and the RPTR keyboard sheet are Cancel on the PRESS and spend
@@ -5846,8 +5928,13 @@ void loop() {
       g_spent = g_dismiss.onPress(outsideOverlay);
       if (g_spent) {
         const bool closed = closeChatOverlay(overlay);
-        Serial.printf("[tap] %d,%d away from %s: %s, gesture spent\n", (int)x, (int)y,
-                      chatOverlayName(overlay), closed ? "closed" : "nothing to close");
+        if (om::tapLogMasked()) {
+          Serial.printf("[tap] (password keyboard) away from %s: %s, gesture spent\n",
+                        chatOverlayName(overlay), closed ? "closed" : "nothing to close");
+        } else {
+          Serial.printf("[tap] %d,%d away from %s: %s, gesture spent\n", (int)x, (int)y,
+                        chatOverlayName(overlay), closed ? "closed" : "nothing to close");
+        }
         if (closed) drawChat();
         g_drag = true;    // no drag scroll and no tap on the release
         g_acted = true;

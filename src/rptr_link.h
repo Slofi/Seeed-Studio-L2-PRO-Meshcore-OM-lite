@@ -12,6 +12,7 @@
 #include <stdint.h>
 
 #include "rptr_model.h"
+#include "rptr_ping.h"
 
 #if defined(OM_ENABLE_MESH)
 namespace mesh {
@@ -105,6 +106,26 @@ bool rptrForget(const char* name);
 bool rptrAutoLogin();
 void rptrSetAutoLogin(bool on);
 
+// --- S556: the repeater Ping (one at a time, repeater contacts only) -----------------------------
+// rptrPingStart uses the saved RPTR password for this contact when one exists, else a blank
+// (guest) password. rptrPingStartTyped runs at once with an explicitly typed password (non-empty;
+// the UI handles the empty "clear saved password" path with its one-line confirm). The sequence is
+// guest/saved/typed login -> status, telemetry, neighbours, owner info -> anonymous owner/regions
+// (direct only) -> out-and-back trace when a path is known. The saved password is only written
+// after LOGIN_OK, with the same remember rule RPTR Manage uses; a typed password never appears in
+// any log or reply line and is wiped when the login step ends.
+bool rptrPingStart(const char* name);
+bool rptrPingStartTyped(const char* name, const char* password);
+bool rptrPingActive();
+uint32_t rptrPingSerial();
+const rptr::PingResult& rptrPingResult();
+void rptrPingCancel();
+// True when a non-empty saved RPTR password exists for that contact (used by the sheet's rule).
+bool rptrPingSavedPasswordFor(const char* name);
+// Forget the saved password for that contact (same store RPTR Manage uses), then the caller starts
+// a blank Ping. No password text is logged.
+bool rptrPingForgetSavedPassword(const char* name);
+
 // --- listener hooks, called from mesh_link.cpp ---------------------------------------------------
 // A control-data packet (the discovery answer). Returns true when it was ours (matched the tag), so
 // the phone's frame path can leave it alone.
@@ -115,6 +136,9 @@ void rptrOnResponse(const ContactInfo& from, uint32_t tag, const uint8_t* data, 
                     bool* handled);
 // A TXT_TYPE_CLI_DATA message: the repeater's CLI answer.
 void rptrOnCliReply(const char* fromName, const char* text);
+// S556: a TRACE answer; true only when it was the Ping's own out-and-back trace (consumed).
+bool rptrOnTrace(uint32_t tag, uint8_t flags, const uint8_t* path_snrs, const uint8_t* path_hashes,
+                 uint8_t path_len, int finalSnr4);
 
 }  // namespace om
 #endif  // OM_ENABLE_MESH

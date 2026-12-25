@@ -4,6 +4,7 @@
 
 #include <stdint.h>
 
+#include "rptr_ping.h"
 #include "ui/node_menu.h"
 #include "ui/widgets.h"
 
@@ -53,6 +54,16 @@ struct NodesView {
   const char* menuTitle = "";
   const char* menuSub = "";
   const TraceView* trace = nullptr;
+  // S556: the repeater Ping result sheet and its shared RPTR password keyboard. `ping` non-null
+  // draws the scrollable sheet over the Nodes screen; `pingPwKb` draws the keyboard over it.
+  const rptr::PingResult* ping = nullptr;
+  int pingScroll = 0;
+  bool pingPwKb = false;
+  bool pingPwNums = false;
+  bool pingPwShift = false;
+  bool pingPwCaps = false;
+  const char* pingPwText = "";
+  int pingPwLen = 0;
 };
 
 // Opens the frame, draws the screen, closes (and pushes) the frame. The caller keeps the state.

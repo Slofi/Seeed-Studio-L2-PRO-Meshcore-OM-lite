@@ -128,6 +128,14 @@ bool keyboardAccents(KeyboardField field) {
 }
 bool keyboardEmoji(KeyboardField field) { return field == KeyboardField::Chat; }
 
+// S556 round P2: the one password-field rule the log mask uses. A repeater password is always a
+// password; a Wi-Fi password is a password in Settings (secret on), while the RPTR console opens
+// the same key table with secret off and is not one.
+bool keyboardFieldPassword(KeyboardField field, bool secret) {
+  if (field == KeyboardField::RptrPassword) return true;
+  return field == KeyboardField::WifiPassword && secret;
+}
+
 // EST-346: the three keys with a long-press accent. Slovenian: s -> š (U+0161), c -> č (U+010D),
 // z -> ž (U+017E); with shift the capital (Š U+0160, Č U+010C, Ž U+017D). Anything else is 0, so the
 // caller arms no long press and a tap stays exactly what it was.
